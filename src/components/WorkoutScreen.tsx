@@ -1,6 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   db,
+  addExerciseToWorkout,
+  removeExerciseFromWorkout,
+  addSetToWorkoutExercise,
+  deleteSetFromWorkout,
   copyLastTimeSets,
   getActiveWorkout,
   getDraftWorkout,
@@ -74,12 +78,14 @@ export default function WorkoutScreen() {
   }, [workout]);
 
   const loadWorkoutExercises = async (workoutId: number) => {
-    const wes = await db.workoutExercises.where('workoutId').equals(workoutId).sortBy('order');
+    const wes = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
+      .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
     const loaded: LocalExercise[] = [];
     for (const we of wes) {
       const exercise = await db.exercises.get(we.exerciseId);
       if (!exercise) continue;
-      const sets = await db.sets.where('workoutExerciseId').equals(we.id!).sortBy('order');
+      const sets = (await db.sets.where('workoutExerciseId').equals(we.id!).toArray())
+        .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
       const last = await lastPerformance(we.exerciseId, workoutId);
       loaded.push({
         exerciseId: we.exerciseId,
@@ -124,7 +130,7 @@ export default function WorkoutScreen() {
 
   // --- Exercise operations ---
   const addExercise = async (exercise: Exercise) => {
-    const last = await lastPerformance(exercise.id!);
+    const last = await lastPerformance(exercise.id!, workout?.id);
     const newEx: LocalExercise = {
       exerciseId: exercise.id!,
       exercise,
@@ -134,47 +140,38 @@ export default function WorkoutScreen() {
     };
 
     if (workout && workout.endedAt === 0) {
-      // Active workout — persist to DB immediately
-      const weId = await db.workoutExercises.add({
-        workoutId: workout.id!,
-        exerciseId: exercise.id!,
-        order: exercises.length,
-      });
-      const setId = await db.sets.add({
-        workoutExerciseId: weId,
-        workoutId: workout.id!,
-        exerciseId: exercise.id!,
-        performedAt: Date.now(),
-        order: 0,
-        weightKg: 0,
-        reps: 0,
-      });
-      newEx.sets[0].id = setId;
-      newEx.weId = weId;
+      // Active workout — persist to DB immediately using max(order)+1
+      const { workoutExercise, initialSet } = await addExerciseToWorkout(workout.id!, exercise.id!);
+      newEx.sets[0].id = initialSet.id;
+      newEx.weId = workoutExercise.id;
+      setExercises(current => [...current, newEx]);
+    } else {
+      const newExs = [...exercises, newEx];
+      setExercises(newExs);
+      await persistDraftIfNeeded(newExs);
     }
 
-    const newExs = [...exercises, newEx];
-    setExercises(newExs);
     setShowPicker(false);
-    await persistDraftIfNeeded(newExs);
   };
 
   const removeExercise = (index: number) => {
+    const target = exercises[index];
+    if (!target) return;
     setConfirm({
       title: 'Remove Exercise',
-      message: `Remove ${exercises[index].exercise.name} from this workout?`,
+      message: `Remove ${target.exercise.name} from this workout?`,
       destructive: true,
       onConfirm: async () => {
-        const removed = exercises[index];
-        const newExs = exercises.filter((_, i) => i !== index);
-        setExercises(newExs);
         setConfirm(null);
 
-        // If active workout, also delete from DB
-        if (workout && removed.weId) {
-          await db.sets.where('workoutExerciseId').equals(removed.weId).delete();
-          await db.workoutExercises.delete(removed.weId);
+        // If active workout, delete from DB and re-index remaining sibling exercises
+        if (workout && target.weId !== undefined) {
+          const removedWeId = target.weId;
+          setExercises(current => current.filter(ex => ex.weId !== removedWeId));
+          await removeExerciseFromWorkout(removedWeId);
         } else {
+          const newExs = exercises.filter((_, i) => i !== index);
+          setExercises(newExs);
           await persistDraftIfNeeded(newExs);
         }
       },
@@ -182,58 +179,78 @@ export default function WorkoutScreen() {
   };
 
   const updateSet = async (exIndex: number, setIndex: number, field: 'weightKg' | 'reps', value: number) => {
-    const newExs = [...exercises];
-    newExs[exIndex] = { ...newExs[exIndex], sets: [...newExs[exIndex].sets] };
-    newExs[exIndex].sets[setIndex] = { ...newExs[exIndex].sets[setIndex], [field]: value };
-    setExercises(newExs);
+    const targetEx = exercises[exIndex];
+    const targetSet = targetEx?.sets[setIndex];
+    if (!targetEx || !targetSet) return;
 
     // If active workout, persist to DB
-    if (workout && newExs[exIndex].sets[setIndex].id) {
-      await db.sets.update(newExs[exIndex].sets[setIndex].id!, { [field]: value });
+    if (workout && targetSet.id !== undefined) {
+      const targetWeId = targetEx.weId;
+      const setId = targetSet.id;
+      setExercises(current => current.map(ex =>
+        ex.weId === targetWeId
+          ? { ...ex, sets: ex.sets.map(s => s.id === setId ? { ...s, [field]: value } : s) }
+          : ex,
+      ));
+      await db.sets.update(setId, { [field]: value });
     } else {
+      const newExs = exercises.map((ex, i) =>
+        i === exIndex
+          ? { ...ex, sets: ex.sets.map((s, j) => j === setIndex ? { ...s, [field]: value } : s) }
+          : ex,
+      );
+      setExercises(newExs);
       await persistDraftIfNeeded(newExs);
     }
   };
 
   const addSet = async (exIndex: number) => {
-    const newExs = [...exercises];
-    const prevSets = newExs[exIndex].sets;
+    const targetEx = exercises[exIndex];
+    if (!targetEx) return;
+    const prevSets = targetEx.sets;
     const lastSet = prevSets[prevSets.length - 1];
     const newSet: LocalSet = { weightKg: lastSet.weightKg, reps: lastSet.reps };
 
     if (workout) {
-      // Use stored workoutExerciseId for reliable DB access
-      const weId = newExs[exIndex].weId;
-      if (weId) {
-        const id = await db.sets.add({
-          workoutExerciseId: weId,
-          workoutId: workout.id!,
-          exerciseId: newExs[exIndex].exerciseId,
-          performedAt: Date.now(),
-          order: prevSets.length,
-          weightKg: newSet.weightKg,
-          reps: newSet.reps,
-        });
-        newSet.id = id;
+      // Use stored workoutExerciseId for reliable transactional DB access
+      const weId = targetEx.weId;
+      if (weId !== undefined) {
+        const added = await addSetToWorkoutExercise(weId, newSet);
+        newSet.id = added.id;
+        setExercises(current => current.map(ex =>
+          ex.weId === weId ? { ...ex, sets: [...ex.sets, newSet] } : ex,
+        ));
       }
+      return;
     }
 
-    newExs[exIndex] = { ...newExs[exIndex], sets: [...prevSets, newSet] };
+    const newExs = exercises.map((ex, i) =>
+      i === exIndex ? { ...ex, sets: [...ex.sets, newSet] } : ex,
+    );
     setExercises(newExs);
-    if (!workout) await persistDraftIfNeeded(newExs);
+    await persistDraftIfNeeded(newExs);
   };
 
   const deleteSet = async (exIndex: number, setIndex: number) => {
     const ex = exercises[exIndex];
-    if (ex.sets.length <= 1) return; // Must keep at least one set
-    const newExs = [...exercises];
-    const removed = newExs[exIndex].sets[setIndex];
-    newExs[exIndex] = { ...ex, sets: ex.sets.filter((_, i) => i !== setIndex) };
-    setExercises(newExs);
+    if (!ex || ex.sets.length <= 1) return; // Must keep at least one set
+    const removed = ex.sets[setIndex];
+    if (!removed) return;
 
-    if (removed.id && workout) {
-      await db.sets.delete(removed.id);
+    if (workout && removed.id !== undefined) {
+      const targetWeId = ex.weId;
+      const removedId = removed.id;
+      setExercises(current => current.map(item =>
+        item.weId === targetWeId
+          ? { ...item, sets: item.sets.filter(s => s.id !== removedId) }
+          : item,
+      ));
+      await deleteSetFromWorkout(removedId);
     } else if (!workout) {
+      const newExs = exercises.map((item, i) =>
+        i === exIndex ? { ...item, sets: item.sets.filter((_, j) => j !== setIndex) } : item,
+      );
+      setExercises(newExs);
       await persistDraftIfNeeded(newExs);
     }
   };
@@ -293,9 +310,11 @@ export default function WorkoutScreen() {
         destructive: true,
         onConfirm: async () => {
           // Delete all rows for this workout
-          await db.sets.where('workoutId').equals(workout.id!).delete();
-          await db.workoutExercises.where('workoutId').equals(workout.id!).delete();
-          await db.workouts.delete(workout.id!);
+          await db.transaction('rw', db.workouts, db.workoutExercises, db.sets, async () => {
+            await db.sets.where('workoutId').equals(workout.id!).delete();
+            await db.workoutExercises.where('workoutId').equals(workout.id!).delete();
+            await db.workouts.delete(workout.id!);
+          });
           setWorkout(null);
           setExercises([]);
           setConfirm(null);
@@ -389,7 +408,7 @@ export default function WorkoutScreen() {
       <div style={{ padding: '8px 0' }}>
         {exercises.map((ex, exIndex) => (
           <div
-            key={`${ex.exerciseId}-${exIndex}`}
+            key={ex.weId ?? `${ex.exerciseId}-${exIndex}`}
             style={{
               margin: '0 12px 12px',
               borderRadius: 'var(--radius)',
@@ -443,7 +462,7 @@ export default function WorkoutScreen() {
             {/* Sets */}
             {ex.sets.map((set, setIndex) => (
               <div
-                key={setIndex}
+                key={set.id ?? setIndex}
                 style={{
                   display: 'flex',
                   alignItems: 'center',

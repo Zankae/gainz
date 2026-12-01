@@ -3,6 +3,7 @@ import { useTheme } from '../theme';
 import type { Preference } from '../theme';
 import {
   db,
+  deleteExercise,
   normalizeWeight,
   exportBackup,
   restoreBackup,
@@ -516,26 +517,7 @@ function ExerciseManager() {
   };
 
   const handleDelete = async (ex: Exercise, wipeHistory: boolean) => {
-    if (wipeHistory) {
-      // Delete all historical sets and workout references for this exercise
-      const setIds = await db.sets.where('exerciseId').equals(ex.id!).toArray();
-      for (const s of setIds) {
-        if (s.id) await db.sets.delete(s.id);
-      }
-      // Also delete workoutExercise rows
-      const weRows = await db.workoutExercises.where('exerciseId').equals(ex.id!).toArray();
-      for (const we of weRows) {
-        if (we.id) await db.workoutExercises.delete(we.id);
-      }
-      await db.exercises.delete(ex.id!);
-    } else {
-      const setCount = await db.sets.where('exerciseId').equals(ex.id!).count();
-      if (setCount > 0) {
-        await db.exercises.update(ex.id!, { archived: true, hidden: true });
-      } else {
-        await db.exercises.delete(ex.id!);
-      }
-    }
+    await deleteExercise(ex.id!, wipeHistory);
     setDeleteConfirm(null);
     setDeleteHistory(false);
     refresh();
