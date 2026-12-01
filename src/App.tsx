@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { ThemeProvider } from './theme';
 import WorkoutScreen from './components/WorkoutScreen';
 import HomeScreen from './components/HomeScreen';
@@ -6,7 +6,7 @@ import HistoryScreen from './components/HistoryScreen';
 import ProgressScreen from './components/ProgressScreen';
 import ProfileScreen from './components/ProfileScreen';
 
-type Tab = 'home' | 'workout' | 'history' | 'progress' | 'profile';
+import { parseLaunchShortcut, stripShortcutParams, type LaunchShortcut, type Tab } from './launch-shortcut';
 
 const TABS: { key: Tab; label: string; icon: string }[] = [
   { key: 'home', label: 'Home', icon: 'home' },
@@ -71,18 +71,39 @@ function NavIcon({ name, active }: { name: string; active: boolean }) {
 }
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('home');
+  const [launch] = useState<LaunchShortcut>(() => parseLaunchShortcut(window.location.search));
+  const [tab, setTab] = useState<Tab>(launch.tab);
+  const [autoStartWorkout, setAutoStartWorkout] = useState<boolean>(launch.autoStartWorkout);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    window.scrollTo(0, 0);
+    if (!launch.consumed) return;
+    const cleaned = stripShortcutParams(window.location.href);
+    window.history.replaceState(null, '', cleaned);
+  }, [launch.consumed]);
+
+  useEffect(() => {
+    scrollContainerRef.current?.scrollTo(0, 0);
   }, [tab]);
+
+  const handleAutoStartConsumed = useCallback(() => {
+    setAutoStartWorkout(false);
+  }, []);
 
   return (
     <ThemeProvider>
       <div style={{ height: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div style={{ flex: 1, overflowY: 'auto', paddingBottom: 'calc(var(--nav-h) + env(safe-area-inset-bottom, 0px))' }}>
+        <div
+          ref={scrollContainerRef}
+          style={{ flex: 1, overflowY: 'auto', paddingBottom: 'calc(var(--nav-h) + env(safe-area-inset-bottom, 0px))' }}
+        >
           {tab === 'home' && <HomeScreen onNavigate={setTab} />}
-          {tab === 'workout' && <WorkoutScreen />}
+          {tab === 'workout' && (
+            <WorkoutScreen
+              autoStart={autoStartWorkout}
+              onAutoStartConsumed={handleAutoStartConsumed}
+            />
+          )}
           {tab === 'history' && <HistoryScreen onNavigate={setTab} />}
           {tab === 'progress' && <ProgressScreen />}
           {tab === 'profile' && <ProfileScreen />}
@@ -95,11 +116,11 @@ export default function App() {
           transform: 'translateX(-50%)',
           width: '100%',
           maxWidth: 480,
-          height: 'var(--nav-h)',
+          height: 'calc(var(--nav-h) + env(safe-area-inset-bottom, 0px))',
           display: 'flex',
           background: 'var(--surface)',
           borderTop: '1px solid var(--border)',
-          paddingBottom: 'env(safe-area-inset-bottom)',
+          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
           zIndex: 100,
         }}>
           {TABS.map((t) => (

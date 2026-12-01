@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 
 type Theme = 'dark' | 'light';
 export type Preference = Theme | 'system';
@@ -26,17 +26,23 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return stored === 'dark' || stored === 'light' || stored === 'system' ? stored : 'system';
   });
 
-  const [theme, setTheme] = useState<Theme>(() => resolveTheme(preference));
+  const [theme, setTheme] = useState<Theme>(() => {
+    const initial = resolveTheme(preference);
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.theme = initial;
+    }
+    return initial;
+  });
 
   const setPreference = (p: Preference) => {
     setPreferenceState(p);
     localStorage.setItem('gainz-theme', p);
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const resolved = resolveTheme(preference);
-    setTheme(resolved);
     document.documentElement.dataset.theme = resolved;
+    setTheme(resolved);
   }, [preference]);
 
   useEffect(() => {

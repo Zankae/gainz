@@ -6,7 +6,7 @@ import { templateExercises } from '../templates';
 import HoldToEditButton from './ExerciseButton';
 import TemplateEditor from './TemplateEditor';
 import {
-  db, getActiveWorkout, startWorkout, saveDraftWorkout,
+  db, getActiveWorkout, getDraftWorkout, clearDraftWorkout, startWorkout, saveDraftWorkout, personalBests,
   type Workout, type BodyweightEntry, type Exercise, type Template,
 } from '../gainz-db';
 
@@ -28,19 +28,23 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
   const [recentPBs, setRecentPBs] = useState<{ exercise: Exercise; weight: number }[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Template state
+  // Template / staged draft state
   const [templates, setTemplates] = useState<Template[]>([]);
   const [showTemplates, setShowTemplates] = useState(false);
   const [loadedTemplate, setLoadedTemplate] = useState<Template | null>(null);
+  const [stagedExerciseCount, setStagedExerciseCount] = useState(0);
   const [missingRoutineFavorites, setMissingRoutineFavorites] = useState<string[]>([]);
   const [templateEditor, setTemplateEditor] = useState<Template | null | undefined>(undefined);
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       const active = await getActiveWorkout();
+      if (cancelled) return;
       setActiveWorkout(active ?? null);
 
       const finished = await db.workouts.where('endedAt').above(0).reverse().sortBy('startedAt');
+      if (cancelled) return;
       setRecentWorkout(finished[0] ?? null);
 
       // Weekly
@@ -80,27 +84,38 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
 
       // Bodyweight
       const bw = await db.bodyweight.orderBy('at').reverse().first();
+      if (cancelled) return;
       setBodyweight(bw ?? null);
 
-      // PBs
-      const allExercises = await db.exercises.toArray();
-      const pbs: { exercise: Exercise; weight: number }[] = [];
-      for (const ex of allExercises) {
-        if (!ex.id) continue;
-        const sets = await db.sets.where('exerciseId').equals(ex.id).filter(s => s.reps > 0).toArray();
-        if (sets.length) {
-          pbs.push({ exercise: ex, weight: Math.max(...sets.map(s => s.weightKg)) });
-        }
-      }
-      pbs.sort((a, b) => b.weight - a.weight);
+      // PBs — strictly from completed workouts (endedAt > 0), excluding archived/hidden exercises
+      const pbs = await personalBests();
+      if (cancelled) return;
       setRecentPBs(pbs.slice(0, 100));
 
-      // Templates
-      setMissingRoutineFavorites(await ensureRoutineTemplates());
-      setTemplates(await db.templates.toArray());
+      // Templates & staged draft
+      const missingFavorites = await ensureRoutineTemplates();
+      const loadedTemplates = await db.templates.toArray();
+      const draft = active ? undefined : await getDraftWorkout();
+      if (cancelled) return;
+      setMissingRoutineFavorites(missingFavorites);
+      setTemplates(loadedTemplates);
+
+      if (draft && draft.exercises.length > 0) {
+        const draftIds = draft.exercises.map(ex => ex.exerciseId);
+        const matched = loadedTemplates.find(t =>
+          t.exerciseIds.length === draftIds.length &&
+          t.exerciseIds.every((id, index) => id === draftIds[index]),
+        );
+        setLoadedTemplate(matched ?? null);
+        setStagedExerciseCount(draft.exercises.length);
+      } else {
+        setLoadedTemplate(null);
+        setStagedExerciseCount(0);
+      }
 
       setLoading(false);
     })();
+    return () => { cancelled = true; };
   }, [todayKey]);
 
   // Monthly mini chart
@@ -136,10 +151,20 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
     const draftExercises = templateExercises(template);
     if (!draftExercises.length) return;
     const draft = { exercises: draftExercises };
+    const now = Date.now();
     await saveDraftWorkout(draft);
-    await db.templates.update(template.id!, { lastUsedAt: Date.now() });
-    setLoadedTemplate(template);
+    await db.templates.update(template.id!, { lastUsedAt: now });
+    const updatedTemplate = { ...template, lastUsedAt: now };
+    setTemplates(prev => prev.map(t => t.id === template.id ? updatedTemplate : t));
+    setLoadedTemplate(updatedTemplate);
+    setStagedExerciseCount(draftExercises.length);
     setShowTemplates(false);
+  };
+
+  const handleClearLoadedDraft = async () => {
+    await clearDraftWorkout();
+    setLoadedTemplate(null);
+    setStagedExerciseCount(0);
   };
 
   const handleStartWorkout = async () => {
@@ -150,7 +175,11 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
   const deleteTemplate = async (id: number) => {
     await db.templates.delete(id);
     setTemplates(prev => prev.filter(t => t.id !== id));
-    if (loadedTemplate?.id === id) setLoadedTemplate(null);
+    if (loadedTemplate?.id === id) {
+      await clearDraftWorkout();
+      setLoadedTemplate(null);
+      setStagedExerciseCount(0);
+    }
   };
 
   if (loading) {
@@ -188,18 +217,26 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
           </span>
           <WorkoutTimer startedAt={activeWorkout.startedAt} />
         </button>
-      ) : loadedTemplate ? (
+      ) : (loadedTemplate || stagedExerciseCount > 0) ? (
         <div style={{ marginBottom: 16 }}>
           <div style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.05em', marginBottom: 4 }}>
-            Loaded template
+            {loadedTemplate ? 'Loaded template' : 'Staged workout'}
           </div>
           <div style={{
             padding: '10px 14px', borderRadius: 'var(--radius-sm)', background: 'var(--accent-dim)',
             color: 'var(--accent)', fontSize: 14, fontWeight: 600, marginBottom: 10,
             display: 'flex', justifyContent: 'space-between', alignItems: 'center',
           }}>
-            <span>{loadedTemplate.name}</span>
-            <button onClick={() => setLoadedTemplate(null)} style={{ color: 'var(--muted)', fontSize: 16 }}>✕</button>
+            <span>
+              {loadedTemplate
+                ? loadedTemplate.name
+                : `${stagedExerciseCount} exercise${stagedExerciseCount !== 1 ? 's' : ''} ready`}
+            </span>
+            <button
+              aria-label="Clear loaded workout"
+              onClick={handleClearLoadedDraft}
+              style={{ color: 'var(--muted)', fontSize: 16, padding: '2px 6px' }}
+            >✕</button>
           </div>
           <button onClick={handleStartWorkout} style={{
             width: '100%', padding: '20px 0', borderRadius: 'var(--radius)',

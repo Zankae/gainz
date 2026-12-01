@@ -198,6 +198,62 @@ export async function deleteExercise(exerciseId: number, wipeHistory: boolean): 
   });
 }
 
+/** Restore an archived or hidden exercise back into the active library. */
+export async function restoreExercise(exerciseId: number): Promise<void> {
+  await db.exercises.update(exerciseId, { archived: false, hidden: false });
+}
+
+type SeedExercise = Omit<Exercise, 'id' | 'custom' | 'favorite' | 'hidden' | 'archived'>;
+
+/**
+ * Re-add deleted factory exercises and unarchive any archived/hidden factory
+ * exercises without touching custom exercises or workout history.
+ */
+export async function restoreFactoryExercises(): Promise<{ added: number; unarchived: number }> {
+  return db.transaction('rw', db.exercises, async () => {
+    const existing = await db.exercises.toArray();
+    const byName = new Map<string, Exercise[]>();
+    for (const ex of existing) {
+      const key = ex.name.trim().toLowerCase();
+      const list = byName.get(key);
+      if (list) list.push(ex);
+      else byName.set(key, [ex]);
+    }
+
+    const toAdd: Exercise[] = [];
+    let unarchived = 0;
+
+    for (const factory of seed.exercises as SeedExercise[]) {
+      const key = factory.name.trim().toLowerCase();
+      const matches = byName.get(key);
+      if (!matches || matches.length === 0) {
+        toAdd.push({
+          ...factory,
+          custom: false,
+          favorite: false,
+          hidden: false,
+          archived: false,
+        });
+        continue;
+      }
+      const hasVisible = matches.some(ex => !ex.archived && !ex.hidden);
+      if (!hasVisible) {
+        const target = matches.find(ex => !ex.custom) ?? matches[0];
+        if (target.id !== undefined) {
+          await db.exercises.update(target.id, { archived: false, hidden: false });
+          unarchived += 1;
+        }
+      }
+    }
+
+    if (toAdd.length > 0) {
+      await db.exercises.bulkAdd(toAdd);
+    }
+
+    return { added: toAdd.length, unarchived };
+  });
+}
+
 /* ---------- order integrity & repair ---------- */
 
 function finiteOrder(value: unknown, fallback = Infinity): number {
@@ -596,6 +652,17 @@ export async function finishWorkout(workoutId: number): Promise<void> {
   });
 }
 
+/** Discard an active (unfinished) workout and its rows; never deletes finished history. */
+export async function abandonActiveWorkout(workoutId: number): Promise<void> {
+  await db.transaction('rw', db.workouts, db.workoutExercises, db.sets, async () => {
+    const workout = await db.workouts.get(workoutId);
+    if (!workout || workout.endedAt !== 0) return;
+    await db.sets.where('workoutId').equals(workoutId).delete();
+    await db.workoutExercises.where('workoutId').equals(workoutId).delete();
+    await db.workouts.delete(workoutId);
+  });
+}
+
 /* ---------- progress chart feed ---------- */
 
 export async function setsForExercise(exerciseId: number): Promise<SetEntry[]> {
@@ -666,6 +733,36 @@ export async function lastPerformance(
 export async function bestWeightKg(exerciseId: number): Promise<number> {
   const rows = await chartRowsForExercise(exerciseId);
   return rows.reduce((max, row) => Math.max(max, row.weightKg), 0);
+}
+
+/** Personal bests across all visible exercises, derived strictly from finished workouts. */
+export async function personalBests(): Promise<Array<{ exercise: Exercise; weight: number }>> {
+  return db.transaction('r', db.exercises, db.sets, db.workouts, async () => {
+    const [allExercises, allSets, finishedWorkouts] = await Promise.all([
+      db.exercises.toArray(),
+      db.sets.toArray(),
+      db.workouts.where('endedAt').above(0).toArray(),
+    ]);
+    const finishedIds = new Set(
+      finishedWorkouts.map(w => w.id).filter((id): id is number => id !== undefined),
+    );
+    const maxWeightByEx = new Map<number, number>();
+    for (const set of allSets) {
+      if (set.reps <= 0 || !finishedIds.has(set.workoutId)) continue;
+      const prev = maxWeightByEx.get(set.exerciseId);
+      if (prev === undefined || set.weightKg > prev) {
+        maxWeightByEx.set(set.exerciseId, set.weightKg);
+      }
+    }
+    const result: Array<{ exercise: Exercise; weight: number }> = [];
+    for (const ex of allExercises) {
+      if (ex.id === undefined || ex.archived || ex.hidden) continue;
+      const weight = maxWeightByEx.get(ex.id);
+      if (weight !== undefined) result.push({ exercise: ex, weight });
+    }
+    result.sort((a, b) => b.weight - a.weight || a.exercise.name.localeCompare(b.exercise.name));
+    return result;
+  });
 }
 
 /* ---------- export / restore ---------- */

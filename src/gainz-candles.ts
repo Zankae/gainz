@@ -152,7 +152,7 @@ export function buildCandles(
     if (!b) {
       b = { key, label: LABEL[period](d), full: FULL[period](d),
             vals: [], volumeKg: 0, sets: 0, sessions: 0,
-            topWeightKg: 0, repsAtTopWeight: 0 };
+            topWeightKg: -Infinity, repsAtTopWeight: 0 };
       map.set(key, b);
       order.push(b);   // insertion order === chronological, because sessions are sorted
     }
@@ -179,7 +179,8 @@ export function buildCandles(
       key: b.key, label: b.label, full: b.full,
       o, h, l, c, up: c >= o,
       volumeKg: b.volumeKg, sets: b.sets, sessions: b.sessions,
-      topWeightKg: b.topWeightKg, repsAtTopWeight: b.repsAtTopWeight,
+      topWeightKg: Number.isFinite(b.topWeightKg) ? b.topWeightKg : 0,
+      repsAtTopWeight: b.repsAtTopWeight,
     };
   });
 }

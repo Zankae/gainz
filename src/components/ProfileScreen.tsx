@@ -4,13 +4,15 @@ import type { Preference } from '../theme';
 import {
   db,
   deleteExercise,
+  restoreExercise,
+  restoreFactoryExercises,
+  seedIfEmpty,
   normalizeWeight,
   exportBackup,
   restoreBackup,
   type BodyweightEntry,
   type Exercise,
   type MuscleGroup,
-  type Equipment,
 } from '../gainz-db';
 
 import { GROUPS } from '../exercise-options';
@@ -28,9 +30,11 @@ export default function ProfileScreen() {
   const [showAllBodyweights, setShowAllBodyweights] = useState(false);
   const [lastBackup, setLastBackup] = useState<number | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [libraryVersion, setLibraryVersion] = useState(0);
   const [showRoutine, setShowRoutine] = useState(false);
-  const [confirm, setConfirm] = useState<{ title: string; message: string; onConfirm: () => void; destructive?: boolean } | null>(null);
+  const [confirm, setConfirm] = useState<{ title: string; message: string; confirmLabel?: string; onConfirm: () => void; destructive?: boolean } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const loadData = useCallback(async () => {
     const entries = await db.bodyweight.orderBy('at').reverse().toArray();
@@ -41,10 +45,18 @@ export default function ProfileScreen() {
 
   useEffect(() => { loadData(); }, [loadData]);
 
-  const showToast = (msg: string) => {
+  useEffect(() => () => {
+    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current !== null) clearTimeout(toastTimerRef.current);
     setToast(msg);
-    setTimeout(() => setToast(null), 2500);
-  };
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, 2500);
+  }, []);
 
   // --- Bodyweight ---
   const copyBodyweight = (entry: BodyweightEntry) => {
@@ -65,6 +77,7 @@ export default function ProfileScreen() {
     setConfirm({
       title: 'Delete Entry',
       message: `Delete bodyweight entry from ${new Date(entry.at).toLocaleDateString()}?`,
+      confirmLabel: 'Delete',
       destructive: true,
       onConfirm: async () => {
         if (entry.id) await db.bodyweight.delete(entry.id);
@@ -101,9 +114,13 @@ export default function ProfileScreen() {
     try {
       const text = await file.text();
       const data = JSON.parse(text);
+      const backupDate = typeof data?.exportedAt === 'number' && Number.isFinite(data.exportedAt)
+        ? new Date(data.exportedAt).toLocaleString()
+        : 'Unknown';
       setConfirm({
         title: 'Restore Backup',
-        message: `This will replace ALL your data. Export a safety copy first.\n\nBackup date: ${new Date(data.exportedAt).toLocaleString()}`,
+        message: `This will replace ALL your data. Export a safety copy first.\n\nBackup date: ${backupDate}`,
+        confirmLabel: 'Restore',
         destructive: true,
         onConfirm: async () => {
           try {
@@ -111,6 +128,7 @@ export default function ProfileScreen() {
             setConfirm(null);
             showToast('Backup restored successfully');
             await loadData();
+            setLibraryVersion(v => v + 1);
           } catch (err) {
             setConfirm(null);
             showToast(err instanceof Error ? err.message : 'Restore failed');
@@ -229,7 +247,7 @@ export default function ProfileScreen() {
       </div>
 
       {/* Exercise Library */}
-      <ExerciseManager />
+      <ExerciseManager refreshKey={libraryVersion} />
 
       {/* Theme — moved down */}
       <div style={{
@@ -307,17 +325,11 @@ export default function ProfileScreen() {
         </div>
         <button
           onClick={async () => {
-            const seed = await import('../gainz-exercises.json');
-            const existing = await db.exercises.toArray();
-            const existingNames = new Set(existing.map(e => e.name.toLowerCase()));
-            const missing = (seed.exercises as Array<{ name: string; group: MuscleGroup; equipment: Equipment; perHand: boolean }>)
-              .filter((ex: { name: string }) => !existingNames.has(ex.name.toLowerCase()));
-            if (missing.length > 0) {
-              await db.exercises.bulkAdd(missing.map(ex => ({
-                ...ex,
-                custom: false, favorite: false, hidden: false, archived: false,
-              })));
-              showToast(`Restored ${missing.length} exercise${missing.length !== 1 ? 's' : ''}`);
+            const { added, unarchived } = await restoreFactoryExercises();
+            const total = added + unarchived;
+            if (total > 0) {
+              setLibraryVersion(v => v + 1);
+              showToast(`Restored ${total} exercise${total !== 1 ? 's' : ''}`);
             } else {
               showToast('All factory exercises already present');
             }
@@ -335,7 +347,7 @@ export default function ProfileScreen() {
           Restore Factory Exercises
         </button>
         <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 8, lineHeight: 1.5 }}>
-          Re-adds any factory exercises you've deleted. Keeps your custom exercises and all workout data intact.
+          Re-adds deleted factory exercises and unarchives any archived ones. Keeps your custom exercises and all workout data intact.
         </div>
       </div>
 
@@ -353,16 +365,16 @@ export default function ProfileScreen() {
           onClick={() => setConfirm({
             title: 'Reset App',
             message: 'This will permanently delete ALL your data — workouts, bodyweight entries, templates, everything. This cannot be undone.',
+            confirmLabel: 'Reset',
             destructive: true,
             onConfirm: async () => {
               await db.delete();
               await db.open();
-              // Re-seed exercises
-              const { seedIfEmpty } = await import('../gainz-db');
               await seedIfEmpty();
               setConfirm(null);
-              setToast('App reset complete');
+              showToast('App reset complete');
               await loadData();
+              setLibraryVersion(v => v + 1);
             },
           })}
           style={{
@@ -396,7 +408,7 @@ export default function ProfileScreen() {
         open={!!confirm}
         title={confirm?.title || ''}
         message={confirm?.message || ''}
-        confirmLabel={confirm?.destructive ? 'Delete' : 'OK'}
+        confirmLabel={confirm?.confirmLabel ?? (confirm?.destructive ? 'Delete' : 'OK')}
         destructive={confirm?.destructive}
         onConfirm={() => confirm?.onConfirm()}
         onCancel={() => setConfirm(null)}
@@ -495,7 +507,7 @@ function BodyweightLineChart({ data, theme }: { data: BodyweightEntry[]; theme: 
 
 /* ---- Exercise management ---- */
 
-function ExerciseManager() {
+function ExerciseManager({ refreshKey }: { refreshKey: number }) {
   const [exercises, setExercises] = useState<Exercise[]>([]);
   const [search, setSearch] = useState('');
   const [groupFilter, setGroupFilter] = useState<MuscleGroup | ''>('');
@@ -503,13 +515,13 @@ function ExerciseManager() {
   const [deleteHistory, setDeleteHistory] = useState(false);
   const [editingExercise, setEditingExercise] = useState<Exercise | null>(null);
 
-  useEffect(() => {
+  const refresh = useCallback(() => {
     db.exercises.toArray().then(all => setExercises(all.sort((a, b) => a.name.localeCompare(b.name))));
   }, []);
 
-  const refresh = () => {
-    db.exercises.toArray().then(all => setExercises(all.sort((a, b) => a.name.localeCompare(b.name))));
-  };
+  useEffect(() => {
+    refresh();
+  }, [refresh, refreshKey]);
 
   const toggleFavorite = async (ex: Exercise) => {
     await db.exercises.update(ex.id!, { favorite: !ex.favorite });
@@ -523,12 +535,20 @@ function ExerciseManager() {
     refresh();
   };
 
+  const handleRestore = async (ex: Exercise) => {
+    if (ex.id === undefined) return;
+    await restoreExercise(ex.id);
+    refresh();
+  };
+
   const filtered = exercises.filter(ex => {
-    if (ex.archived) return false;
+    if (ex.archived || ex.hidden) return false;
     if (search.trim() && !ex.name.toLowerCase().includes(search.toLowerCase())) return false;
     if (groupFilter && ex.group !== groupFilter) return false;
     return true;
   });
+
+  const archivedExercises = exercises.filter(ex => ex.archived || ex.hidden);
 
   return (
     <div style={{ background: 'var(--surface)', borderRadius: 'var(--radius)', padding: 16, marginBottom: 12 }}>
@@ -569,12 +589,46 @@ function ExerciseManager() {
               padding: '6px 8px', fontSize: 18,
               color: ex.favorite ? 'var(--accent)' : 'var(--muted)',
             }}>{ex.favorite ? '♥' : '♡'}</button>
-            <button onClick={() => setDeleteConfirm(ex)} style={{
+            <button onClick={() => setDeleteConfirm(ex)} aria-label={`Remove ${ex.name}`} style={{
               padding: '6px 8px', fontSize: 14, color: 'var(--loss)',
             }}>🗑</button>
           </div>
         ))}
       </div>
+      {archivedExercises.length > 0 && (
+        <details style={{ marginTop: 12 }}>
+          <summary style={{ fontSize: 12, color: 'var(--muted)', cursor: 'pointer', padding: '4px 0' }}>
+            Archived exercises ({archivedExercises.length})
+          </summary>
+          <div style={{ marginTop: 8 }}>
+            {archivedExercises.map(ex => (
+              <div key={ex.id} style={{
+                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                padding: '8px 0', borderBottom: '1px solid var(--border)',
+              }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {ex.name}
+                    {ex.custom && <span style={{ fontSize: 9, marginLeft: 4 }}>custom</span>}
+                  </div>
+                  <div style={{ fontSize: 10, color: 'var(--muted)' }}>{ex.group} · {ex.equipment}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleRestore(ex)}
+                  style={{
+                    padding: '6px 12px', borderRadius: 'var(--radius-sm)',
+                    background: 'var(--accent-dim)', color: 'var(--accent)',
+                    fontSize: 12, fontWeight: 600,
+                  }}
+                >
+                  Restore
+                </button>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
       {editingExercise && (
         <ExerciseEditor
           exercise={editingExercise}
