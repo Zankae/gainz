@@ -11,7 +11,6 @@ type SaveStatus = 'saved' | 'saving' | 'error';
 export default function RoutineSplitsDialog({ onClose }: { onClose: () => void }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const descriptionId = useId();
   const [routine, setRoutine] = useState<RoutineSplits | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [status, setStatus] = useState<SaveStatus>('saved');
@@ -76,7 +75,7 @@ export default function RoutineSplitsDialog({ onClose }: { onClose: () => void }
   };
 
   return (
-    <dialog ref={dialogRef} className="routine-dialog" aria-labelledby={titleId} aria-describedby={descriptionId}
+    <dialog ref={dialogRef} className="routine-dialog" aria-labelledby={titleId}
       onCancel={event => { event.preventDefault(); close(); }}>
       <div className="routine-dialog-content">
         <header className="routine-dialog-header">
@@ -84,7 +83,6 @@ export default function RoutineSplitsDialog({ onClose }: { onClose: () => void }
           <button type="button" aria-label="Close routine splits" autoFocus
             disabled={status !== 'saved'} onClick={close}>✕</button>
         </header>
-        <p id={descriptionId} className="routine-dialog-description">Tap to edit. Drag a cell’s bottom-right corner to resize. Changes save automatically.</p>
         {routine ? (
           <div className="routine-table-scroll">
             <table className="routine-table" aria-label="Weekly routine splits">
