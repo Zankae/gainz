@@ -114,6 +114,17 @@ export interface Setting {
   value: unknown;
 }
 
+const STORES_V1 = {
+  // Do not index Boolean flags: Boolean is not a valid IndexedDB key.
+  exercises:        '++id, name, group, equipment',
+  workouts:         '++id, startedAt, endedAt',
+  workoutExercises: '++id, workoutId, exerciseId, [workoutId+order]',
+  sets:             '++id, workoutExerciseId, workoutId, exerciseId, [exerciseId+performedAt]',
+  bodyweight:       '++id, at',
+  templates:        '++id, name',
+  settings:         'key',
+};
+
 class GainzDB extends Dexie {
   exercises!: Table<Exercise, number>;
   workouts!: Table<Workout, number>;
@@ -125,16 +136,13 @@ class GainzDB extends Dexie {
 
   constructor() {
     super('gainz');
-    this.version(1).stores({
-      // Do not index Boolean flags: Boolean is not a valid IndexedDB key.
-      exercises:        '++id, name, group, equipment',
-      workouts:         '++id, startedAt, endedAt',
-      workoutExercises: '++id, workoutId, exerciseId, [workoutId+order]',
-      sets:              '++id, workoutExerciseId, workoutId, exerciseId, [exerciseId+performedAt]',
-      bodyweight:        '++id, at',
-      templates:         '++id, name',
-      settings:          'key',
-    });
+    this.version(1).stores(STORES_V1);
+    this.version(2).stores(STORES_V1).upgrade(tx =>
+      repairOrderInTables(
+        tx.table<WorkoutExercise, number>('workoutExercises'),
+        tx.table<SetEntry, number>('sets'),
+      ),
+    );
   }
 }
 
@@ -162,6 +170,156 @@ export async function updateExercise(id: number, details: ExerciseDetails): Prom
     await db.exercises.update(id, changes);
     return { ...exercise, ...changes };
   });
+}
+
+/** Remove an exercise; when wiping history, re-index affected workouts' exercise order. */
+export async function deleteExercise(exerciseId: number, wipeHistory: boolean): Promise<void> {
+  await db.transaction('rw', db.exercises, db.workoutExercises, db.sets, async () => {
+    if (wipeHistory) {
+      await db.sets.where('exerciseId').equals(exerciseId).delete();
+      const weRows = await db.workoutExercises.where('exerciseId').equals(exerciseId).toArray();
+      const affectedWorkoutIds = [...new Set(weRows.map(row => row.workoutId))];
+      const weIds = weRows
+        .map(row => row.id)
+        .filter((id): id is number => id !== undefined);
+      if (weIds.length) await db.workoutExercises.bulkDelete(weIds);
+      for (const workoutId of affectedWorkoutIds) {
+        await reindexWorkoutExercisesForWorkout(workoutId);
+      }
+      await db.exercises.delete(exerciseId);
+    } else {
+      const setCount = await db.sets.where('exerciseId').equals(exerciseId).count();
+      if (setCount > 0) {
+        await db.exercises.update(exerciseId, { archived: true, hidden: true });
+      } else {
+        await db.exercises.delete(exerciseId);
+      }
+    }
+  });
+}
+
+/* ---------- order integrity & repair ---------- */
+
+function finiteOrder(value: unknown, fallback = Infinity): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+
+function compareByOrderThenId(
+  a: { order: number; id?: number },
+  b: { order: number; id?: number },
+): number {
+  return finiteOrder(a.order) - finiteOrder(b.order)
+    || finiteOrder(a.id) - finiteOrder(b.id);
+}
+
+function compareByPerformedAtThenId(
+  a: { performedAt: number; id?: number },
+  b: { performedAt: number; id?: number },
+): number {
+  return finiteOrder(a.performedAt) - finiteOrder(b.performedAt)
+    || finiteOrder(a.id) - finiteOrder(b.id);
+}
+
+function nextOrder(existing: ReadonlyArray<{ order: number }>): number {
+  return existing.length > 0
+    ? existing.reduce((max, item) => Math.max(max, finiteOrder(item.order, -1)), -1) + 1
+    : 0;
+}
+
+/** Re-normalize workoutExercise orders per workoutId (order ASC, id ASC -> 0..n-1). */
+export function normalizeWorkoutExerciseOrders(rows: WorkoutExercise[]): WorkoutExercise[] {
+  const byWorkout = new Map<number, Array<{ row: WorkoutExercise; index: number }>>();
+  rows.forEach((row, index) => {
+    const group = byWorkout.get(row.workoutId);
+    if (group) group.push({ row, index });
+    else byWorkout.set(row.workoutId, [{ row, index }]);
+  });
+
+  const result = rows.slice();
+  for (const group of byWorkout.values()) {
+    group.sort((a, b) => compareByOrderThenId(a.row, b.row) || a.index - b.index);
+    group.forEach(({ row, index }, order) => {
+      result[index] = row.order === order ? row : { ...row, order };
+    });
+  }
+  return result;
+}
+
+/**
+ * Re-normalize set orders per workoutExerciseId using performedAt ASC, id ASC -> 0..n-1.
+ * Intentionally ignores existing `order` so historical inverted sets are repaired.
+ */
+export function normalizeSetOrders(rows: SetEntry[]): SetEntry[] {
+  const byWorkoutExercise = new Map<number, Array<{ row: SetEntry; index: number }>>();
+  rows.forEach((row, index) => {
+    const group = byWorkoutExercise.get(row.workoutExerciseId);
+    if (group) group.push({ row, index });
+    else byWorkoutExercise.set(row.workoutExerciseId, [{ row, index }]);
+  });
+
+  const result = rows.slice();
+  for (const group of byWorkoutExercise.values()) {
+    group.sort((a, b) => compareByPerformedAtThenId(a.row, b.row) || a.index - b.index);
+    group.forEach(({ row, index }, order) => {
+      result[index] = row.order === order ? row : { ...row, order };
+    });
+  }
+  return result;
+}
+
+async function repairOrderInTables(
+  workoutExercisesTable: Table<WorkoutExercise, number>,
+  setsTable: Table<SetEntry, number>,
+): Promise<{ workoutExercisesUpdated: number; setsUpdated: number }> {
+  const allWorkoutExercises = await workoutExercisesTable.toArray();
+  const normalizedWorkoutExercises = normalizeWorkoutExerciseOrders(allWorkoutExercises);
+  const changedWorkoutExercises = normalizedWorkoutExercises.filter(
+    (row, index) => row !== allWorkoutExercises[index],
+  );
+  if (changedWorkoutExercises.length) {
+    await workoutExercisesTable.bulkPut(changedWorkoutExercises);
+  }
+
+  const allSets = await setsTable.toArray();
+  const normalizedSets = normalizeSetOrders(allSets);
+  const changedSets = normalizedSets.filter(
+    (row, index) => row !== allSets[index],
+  );
+  if (changedSets.length) {
+    await setsTable.bulkPut(changedSets);
+  }
+
+  return {
+    workoutExercisesUpdated: changedWorkoutExercises.length,
+    setsUpdated: changedSets.length,
+  };
+}
+
+/** Repair any duplicate, gapped, or chronologically inverted `order` values in-place. */
+export async function repairOrderIndices(): Promise<{ workoutExercisesUpdated: number; setsUpdated: number }> {
+  return db.transaction('rw', db.workoutExercises, db.sets, () =>
+    repairOrderInTables(db.workoutExercises, db.sets),
+  );
+}
+
+async function reindexWorkoutExercisesForWorkout(workoutId: number): Promise<void> {
+  const siblings = await db.workoutExercises.where('workoutId').equals(workoutId).toArray();
+  siblings.sort(compareByOrderThenId);
+  const changed: WorkoutExercise[] = [];
+  siblings.forEach((row, order) => {
+    if (row.order !== order) changed.push({ ...row, order });
+  });
+  if (changed.length) await db.workoutExercises.bulkPut(changed);
+}
+
+async function reindexSetsForWorkoutExercise(workoutExerciseId: number): Promise<void> {
+  const siblings = await db.sets.where('workoutExerciseId').equals(workoutExerciseId).toArray();
+  siblings.sort(compareByOrderThenId);
+  const changed: SetEntry[] = [];
+  siblings.forEach((row, order) => {
+    if (row.order !== order) changed.push({ ...row, order });
+  });
+  if (changed.length) await db.sets.bulkPut(changed);
 }
 
 /* ---------- validated numeric values ---------- */
@@ -237,6 +395,91 @@ export async function getActiveWorkout(): Promise<Workout | undefined> {
   return db.workouts.where('endedAt').equals(0).first();
 }
 
+/** Add an exercise (and its initial placeholder set) to an active workout. */
+export async function addExerciseToWorkout(
+  workoutId: number,
+  exerciseId: number,
+): Promise<{ workoutExercise: WorkoutExercise; initialSet: SetEntry }> {
+  return db.transaction('rw', db.workouts, db.workoutExercises, db.sets, async () => {
+    const workout = await db.workouts.get(workoutId);
+    if (!workout || workout.endedAt !== 0) {
+      throw new Error('Workout is no longer active');
+    }
+    const existing = await db.workoutExercises.where('workoutId').equals(workoutId).toArray();
+    const workoutExercise: WorkoutExercise = {
+      workoutId,
+      exerciseId,
+      order: nextOrder(existing),
+    };
+    workoutExercise.id = await db.workoutExercises.add(workoutExercise);
+
+    const initialSet: SetEntry = {
+      workoutExerciseId: workoutExercise.id,
+      workoutId,
+      exerciseId,
+      performedAt: Date.now(),
+      order: 0,
+      weightKg: 0,
+      reps: 0,
+    };
+    initialSet.id = await db.sets.add(initialSet);
+    return { workoutExercise, initialSet };
+  });
+}
+
+/** Delete an exercise and its sets from a workout, re-indexing remaining sibling exercises to 0..n-1. */
+export async function removeExerciseFromWorkout(workoutExerciseId: number): Promise<void> {
+  await db.transaction('rw', db.workoutExercises, db.sets, async () => {
+    const target = await db.workoutExercises.get(workoutExerciseId);
+    if (!target) return;
+    await db.sets.where('workoutExerciseId').equals(workoutExerciseId).delete();
+    await db.workoutExercises.delete(workoutExerciseId);
+    await reindexWorkoutExercisesForWorkout(target.workoutId);
+  });
+}
+
+/** Append a set to an active workout exercise using max(order)+1 and monotonic performedAt. */
+export async function addSetToWorkoutExercise(
+  workoutExerciseId: number,
+  set: Pick<SetEntry, 'weightKg' | 'reps'>,
+): Promise<SetEntry> {
+  return db.transaction('rw', db.workouts, db.workoutExercises, db.sets, async () => {
+    const target = await db.workoutExercises.get(workoutExerciseId);
+    if (!target || (await db.workouts.get(target.workoutId))?.endedAt !== 0) {
+      throw new Error('This exercise is no longer in an active workout');
+    }
+    const existing = await db.sets.where('workoutExerciseId').equals(workoutExerciseId).toArray();
+    const maxPerformedAt = existing.reduce(
+      (max, item) => Math.max(max, finiteOrder(item.performedAt, -Infinity)),
+      -Infinity,
+    );
+    const performedAt = Number.isFinite(maxPerformedAt)
+      ? Math.max(Date.now(), maxPerformedAt + 1)
+      : Date.now();
+    const entry: SetEntry = {
+      workoutExerciseId,
+      workoutId: target.workoutId,
+      exerciseId: target.exerciseId,
+      performedAt,
+      order: nextOrder(existing),
+      weightKg: normalizeWeight(set.weightKg),
+      reps: normalizeReps(set.reps),
+    };
+    entry.id = await db.sets.add(entry);
+    return entry;
+  });
+}
+
+/** Delete a set from a workout exercise, re-indexing remaining sibling sets to 0..n-1. */
+export async function deleteSetFromWorkout(setId: number): Promise<void> {
+  await db.transaction('rw', db.sets, async () => {
+    const target = await db.sets.get(setId);
+    if (!target) return;
+    await db.sets.delete(setId);
+    await reindexSetsForWorkoutExercise(target.workoutExerciseId);
+  });
+}
+
 /** Copy the displayed performance into the active exercise, keeping its editable row IDs. */
 export async function copyLastTimeSets(workoutExerciseId: number, lastSets: SetEntry[]): Promise<SetEntry[]> {
   return db.transaction('rw', db.workouts, db.workoutExercises, db.sets, async () => {
@@ -244,14 +487,15 @@ export async function copyLastTimeSets(workoutExerciseId: number, lastSets: SetE
     if (!target || (await db.workouts.get(target.workoutId))?.endedAt !== 0) {
       throw new Error('This exercise is no longer in an active workout');
     }
-    const existing = await db.sets.where('workoutExerciseId').equals(workoutExerciseId).sortBy('order');
-    const performedAt = Date.now();
+    const existing = (await db.sets.where('workoutExerciseId').equals(workoutExerciseId).toArray())
+      .sort(compareByOrderThenId);
+    const basePerformedAt = Date.now();
     const copies = lastSets.map(({ weightKg, reps }, order) => ({
       id: existing[order]?.id,
       workoutExerciseId,
       workoutId: target.workoutId,
       exerciseId: target.exerciseId,
-      performedAt,
+      performedAt: basePerformedAt + order,
       order,
       weightKg,
       reps,
@@ -341,6 +585,12 @@ export async function finishWorkout(workoutId: number): Promise<void> {
       .map(row => row.id as number);
     if (emptyExerciseIds.length) await db.workoutExercises.bulkDelete(emptyExerciseIds);
 
+    // Re-normalize remaining exercises and sets to contiguous 0..n-1 after pruning placeholders.
+    await reindexWorkoutExercisesForWorkout(workoutId);
+    for (const workoutExerciseId of usedWorkoutExerciseIds) {
+      await reindexSetsForWorkoutExercise(workoutExerciseId);
+    }
+
     const endedAt = Math.max(Date.now(), workout.startedAt + 1);
     await db.workouts.update(workoutId, { endedAt });
   });
@@ -409,7 +659,7 @@ export async function lastPerformance(
     }
   });
   if (latestId === undefined) return [];
-  return rows.filter(row => row.workoutId === latestId).sort((a, b) => a.order - b.order);
+  return rows.filter(row => row.workoutId === latestId).sort(compareByOrderThenId);
 }
 
 /** A personal best is the heaviest single set ever logged for the exercise. */
@@ -480,15 +730,19 @@ function parseBackup(value: unknown): Backup {
 
   const backup = value as unknown as Backup;
   // Normalize flags so early development backups created before these fields
-  // existed can still be restored safely.
-  backup.exercises = backup.exercises.map(exercise => ({
-    ...exercise,
-    custom: Boolean(exercise.custom),
-    favorite: Boolean(exercise.favorite),
-    hidden: Boolean(exercise.hidden),
-    archived: Boolean(exercise.archived),
-  }));
-  return backup;
+  // existed can still be restored safely, and repair any corrupted order values.
+  return {
+    ...backup,
+    exercises: backup.exercises.map(exercise => ({
+      ...exercise,
+      custom: Boolean(exercise.custom),
+      favorite: Boolean(exercise.favorite),
+      hidden: Boolean(exercise.hidden),
+      archived: Boolean(exercise.archived),
+    })),
+    workoutExercises: normalizeWorkoutExerciseOrders(backup.workoutExercises),
+    sets: normalizeSetOrders(backup.sets),
+  };
 }
 
 /** Destructive. Download a fresh export and confirm in-app before calling this. */

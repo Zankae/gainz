@@ -39,13 +39,15 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
 
       const summaries: WorkoutSummary[] = [];
       for (const w of finished) {
-        const weRows = await db.workoutExercises.where('workoutId').equals(w.id!).sortBy('order');
+        const weRows = (await db.workoutExercises.where('workoutId').equals(w.id!).toArray())
+          .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
         const exercises: WorkoutSummary['exercises'] = [];
         let setCount = 0;
         for (const we of weRows) {
           const ex = await db.exercises.get(we.exerciseId);
           if (!ex) continue;
-          const sets = await db.sets.where('workoutExerciseId').equals(we.id!).sortBy('order');
+          const sets = (await db.sets.where('workoutExerciseId').equals(we.id!).toArray())
+            .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
           const realSets = sets.filter(s => s.reps > 0);
           exercises.push({ exercise: ex, sets: realSets });
           setCount += realSets.length;
