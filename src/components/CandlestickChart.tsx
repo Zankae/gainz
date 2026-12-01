@@ -61,10 +61,18 @@ export default function CandlestickChart({ exercise }: CandlestickChartProps) {
   const AXIS = 50; // Left axis width
 
   const layout = useMemo(() => candleLayout(visible.length, 320 - AXIS), [visible.length]);
+  const svgWidth = Math.max(320, Math.ceil(AXIS + visible.length * layout.slot));
   const scale = useMemo(() => priceScale(visible), [visible]);
   const volMax = useMemo(() => visible.length ? Math.max(...visible.map(c => c.volumeKg)) : 1, [visible]);
   const hitWidth = Math.min(layout.slot, Math.max(layout.candleW, 24));
   const decimals = metric === 'weight' ? 2 : 0;
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && layout.scrolls) {
+      el.scrollLeft = el.scrollWidth;
+    }
+  }, [layout.scrolls, visible.length, exerciseId, period, metric]);
 
   const candleBodyY = useCallback((c: Candle) => {
     const top = Math.max(c.o, c.c);
@@ -130,8 +138,12 @@ export default function CandlestickChart({ exercise }: CandlestickChartProps) {
         overflowX: layout.scrolls ? 'auto' : 'hidden', background: 'var(--surface)',
         borderRadius: 'var(--radius)', padding: '8px 0',
       }}>
-        <svg width={Math.max(320, layout.contentWidth + AXIS)} height={CHART_TOTAL_H}
-          viewBox={`0 0 ${Math.max(320, layout.contentWidth + AXIS)} ${CHART_TOTAL_H}`}>
+        <svg
+          width={layout.scrolls ? svgWidth : '100%'}
+          height={layout.scrolls ? CHART_TOTAL_H : undefined}
+          viewBox={`0 0 ${svgWidth} ${CHART_TOTAL_H}`}
+          style={{ display: 'block', maxWidth: layout.scrolls ? undefined : 480 }}
+        >
 
           {/* Left axis line */}
           <line x1={AXIS} x2={AXIS} y1={0} y2={CHART_TOTAL_H} stroke={colors.grid} strokeWidth="0.5" />
@@ -139,7 +151,7 @@ export default function CandlestickChart({ exercise }: CandlestickChartProps) {
           {/* Gridlines with left labels */}
           {scale.lines.map((v, i) => (
             <g key={i}>
-              <line x1={AXIS} x2={Math.max(320, layout.contentWidth + AXIS)} y1={scale.y(v)} y2={scale.y(v)}
+              <line x1={AXIS} x2={svgWidth} y1={scale.y(v)} y2={scale.y(v)}
                 stroke={colors.grid} strokeWidth="0.5" />
               <text x={AXIS - 4} y={scale.y(v) + 4} textAnchor="end" fill={colors.muted} fontSize="10"
                 fontFamily="var(--font-display)">

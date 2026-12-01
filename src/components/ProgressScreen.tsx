@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { db, chartRowsForAllExercises, chartRowsForExercise, type ChartSetRow, type Exercise } from '../gainz-db';
 import { buildVolumePeriods, type VolumePeriod } from '../gainz-volume';
+import { useTheme } from '../theme';
 import CandlestickChart from './CandlestickChart';
 import ChartDetails, { ChartPointButton } from './ChartDetails';
 import type { Period } from '../gainz-candles';
@@ -35,6 +36,15 @@ export default function ProgressScreen() {
     });
   }, []);
 
+  const handleToggleFavorite = async (ex: Exercise) => {
+    if (ex.id === undefined) return;
+    const nextFavorite = !ex.favorite;
+    await db.exercises.update(ex.id, { favorite: nextFavorite });
+    setExercises(prev => prev.map(item =>
+      item.id === ex.id ? { ...item, favorite: nextFavorite } : item,
+    ));
+  };
+
   const selectedExercise = useMemo(
     () => exercises.find(e => e.id === selectedExId),
     [exercises, selectedExId],
@@ -47,7 +57,12 @@ export default function ProgressScreen() {
 
       {/* Exercise selector — custom dropdown with favorites */}
       {tab !== 'total-volume' && (
-        <ExerciseSelect exercises={exercises} selectedId={selectedExId} onSelect={setSelectedExId} />
+        <ExerciseSelect
+          exercises={exercises}
+          selectedId={selectedExId}
+          onSelect={setSelectedExId}
+          onToggleFavorite={handleToggleFavorite}
+        />
       )}
 
       {/* Tabs */}
@@ -108,7 +123,20 @@ function VolumeChart({ scope, period }: { scope: 'all' | number | null; period: 
 }
 
 function VolumeBarChart({ data, loading, showExerciseCount }: { data: VolumePeriod[]; loading: boolean; showExerciseCount: boolean }) {
+  const { theme } = useTheme();
   const [selected, setSelected] = useState<VolumePeriod | null>(null);
+
+  // Read CSS tokens and refresh when theme changes
+  const colors = useMemo(() => {
+    if (typeof document === 'undefined') return { accent: '#5BB8F5', grid: '#232B36', muted: '#8A94A3' };
+    const cs = getComputedStyle(document.documentElement);
+    return {
+      accent: cs.getPropertyValue('--accent').trim() || '#5BB8F5',
+      grid: cs.getPropertyValue('--grid').trim() || '#232B36',
+      muted: cs.getPropertyValue('--muted').trim() || '#8A94A3',
+    };
+  }, [theme]);
+
   if (loading) {
     return <div style={{ padding: 40, textAlign: 'center', color: 'var(--muted)' }}>Loading…</div>;
   }
@@ -126,17 +154,6 @@ function VolumeBarChart({ data, loading, showExerciseCount }: { data: VolumePeri
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
   const maxV = data.reduce((max, d) => Math.max(max, d.volumeKg), 0);
-
-  // Read CSS tokens
-  const colors = (() => {
-    if (typeof document === 'undefined') return { accent: '#5BB8F5', grid: '#232B36', muted: '#8A94A3' };
-    const cs = getComputedStyle(document.documentElement);
-    return {
-      accent: cs.getPropertyValue('--accent').trim() || '#5BB8F5',
-      grid: cs.getPropertyValue('--grid').trim() || '#232B36',
-      muted: cs.getPropertyValue('--muted').trim() || '#8A94A3',
-    };
-  })();
 
   const gap = plotW / data.length;
   const barW = gap * 0.7;
@@ -200,18 +217,19 @@ function VolumeBarChart({ data, loading, showExerciseCount }: { data: VolumePeri
 
 /* ---- Exercise selector dropdown ---- */
 
-function ExerciseSelect({ exercises, selectedId, onSelect }: {
+function ExerciseSelect({ exercises, selectedId, onSelect, onToggleFavorite }: {
   exercises: Exercise[];
   selectedId: number | null;
   onSelect: (id: number) => void;
+  onToggleFavorite: (exercise: Exercise) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
   const selected = exercises.find(e => e.id === selectedId);
 
-  const toggleFavorite = async (e: React.MouseEvent, ex: Exercise) => {
+  const toggleFavorite = (e: React.MouseEvent, ex: Exercise) => {
     e.stopPropagation();
-    await db.exercises.update(ex.id!, { favorite: !ex.favorite });
+    onToggleFavorite(ex);
   };
 
   const filtered = exercises.filter(ex => {
@@ -262,10 +280,15 @@ function ExerciseSelect({ exercises, selectedId, onSelect }: {
                   {ex.name}
                   <span style={{ fontSize: 10, color: 'var(--muted)', marginLeft: 6 }}>{ex.group}</span>
                 </button>
-                <button onClick={(e) => toggleFavorite(e, ex)} style={{
-                  padding: '10px 10px', fontSize: 16,
-                  color: ex.favorite ? 'var(--accent)' : 'var(--muted)',
-                }}>
+                <button
+                  aria-label={ex.favorite ? `Unfavorite ${ex.name}` : `Favorite ${ex.name}`}
+                  aria-pressed={ex.favorite}
+                  onClick={(e) => toggleFavorite(e, ex)}
+                  style={{
+                    padding: '10px 10px', fontSize: 16,
+                    color: ex.favorite ? 'var(--accent)' : 'var(--muted)',
+                  }}
+                >
                   {ex.favorite ? '♥' : '♡'}
                 </button>
               </div>

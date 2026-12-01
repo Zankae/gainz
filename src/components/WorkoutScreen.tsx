@@ -11,6 +11,7 @@ import {
   saveDraftWorkout,
   startWorkout,
   finishWorkout,
+  abandonActiveWorkout,
   lastPerformance,
   type Exercise,
   type Workout,
@@ -38,11 +39,16 @@ interface LocalExercise {
   lastTimeLoading: boolean;
 }
 
-export default function WorkoutScreen() {
+interface WorkoutScreenProps {
+  autoStart?: boolean;
+  onAutoStartConsumed?: () => void;
+}
+
+export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }: WorkoutScreenProps) {
   const [workout, setWorkout] = useState<Workout | null>(null);
   const [exercises, setExercises] = useState<LocalExercise[]>([]);
   const [showPicker, setShowPicker] = useState(false);
-  const [confirm, setConfirm] = useState<{ title: string; message: string; onConfirm: () => void; destructive?: boolean } | null>(null);
+  const [confirm, setConfirm] = useState<{ title: string; message: string; confirmLabel?: string; onConfirm: () => void; destructive?: boolean } | null>(null);
   const [showSummary, setShowSummary] = useState(false);
   const [summaryData, setSummaryData] = useState<{ startedAt: number; endedAt: number; setCount: number } | null>(null);
   const [elapsed, setElapsed] = useState(0);
@@ -50,19 +56,28 @@ export default function WorkoutScreen() {
 
   // --- Load state on mount ---
   useEffect(() => {
+    let cancelled = false;
     (async () => {
+      if (autoStart) {
+        await startWorkout();
+        if (cancelled) return;
+        onAutoStartConsumed?.();
+      }
       const active = await getActiveWorkout();
+      if (cancelled) return;
       if (active) {
         setWorkout(active);
         await loadWorkoutExercises(active.id!);
       } else {
         const draft = await getDraftWorkout();
+        if (cancelled) return;
         if (draft) {
           await loadDraft(draft);
         }
       }
     })();
-  }, []);
+    return () => { cancelled = true; };
+  }, [autoStart, onAutoStartConsumed]);
 
   // --- Timer for active workouts ---
   useEffect(() => {
@@ -306,15 +321,11 @@ export default function WorkoutScreen() {
     if (!hasRealSets) {
       setConfirm({
         title: 'End Workout',
-        message: 'No exercises added & nothing to log. End this workout?',
+        message: 'No completed sets logged. Discard this active workout?',
+        confirmLabel: 'End Workout',
         destructive: true,
         onConfirm: async () => {
-          // Delete all rows for this workout
-          await db.transaction('rw', db.workouts, db.workoutExercises, db.sets, async () => {
-            await db.sets.where('workoutId').equals(workout.id!).delete();
-            await db.workoutExercises.where('workoutId').equals(workout.id!).delete();
-            await db.workouts.delete(workout.id!);
-          });
+          await abandonActiveWorkout(workout.id!);
           setWorkout(null);
           setExercises([]);
           setConfirm(null);
@@ -330,10 +341,12 @@ export default function WorkoutScreen() {
       setSummaryData({ startedAt: workout.startedAt, endedAt, setCount: completedSets });
       setShowSummary(true);
       setWorkout(null);
+      setExercises([]);
     } catch (err) {
       setConfirm({
         title: 'Cannot Finish',
         message: err instanceof Error ? err.message : 'Something went wrong',
+        confirmLabel: 'OK',
         destructive: false,
         onConfirm: () => setConfirm(null),
       });
@@ -587,7 +600,7 @@ export default function WorkoutScreen() {
         open={!!confirm}
         title={confirm?.title || ''}
         message={confirm?.message || ''}
-        confirmLabel={confirm?.destructive ? 'Remove' : 'OK'}
+        confirmLabel={confirm?.confirmLabel ?? (confirm?.destructive ? 'Remove' : 'OK')}
         destructive={confirm?.destructive}
         onConfirm={() => confirm?.onConfirm()}
         onCancel={() => setConfirm(null)}
@@ -606,7 +619,7 @@ export default function WorkoutScreen() {
             padding: 16,
             background: 'rgba(0,0,0,.5)',
           }}
-          onClick={() => setShowSummary(false)}
+          onClick={() => { setShowSummary(false); setExercises([]); }}
         >
           <div
             style={{

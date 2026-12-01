@@ -49,7 +49,7 @@ export default function ConfirmDialog({
         <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 18, marginBottom: 8 }}>
           {title}
         </h3>
-        <div style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 20, lineHeight: 1.5 }}>
+        <div style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 20, lineHeight: 1.5, whiteSpace: 'pre-line' }}>
           {message}
         </div>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>

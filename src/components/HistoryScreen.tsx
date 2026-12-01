@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
-import { db, saveDraftWorkout, getActiveWorkout, type Workout, type Exercise, type SetEntry } from '../gainz-db';
+import { db, saveDraftWorkout, getActiveWorkout, abandonActiveWorkout, type Workout, type Exercise, type SetEntry } from '../gainz-db';
 import { calendarDateKey, formatWorkoutTime, getTrainingDate, getTrainingDayKey } from '../training-day';
 import { useTrainingDay } from '../useTrainingDay';
+import ConfirmDialog from './ConfirmDialog';
 
 type ViewMode = 'list' | 'calendar';
 
@@ -29,6 +30,8 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
   // Template save prompt
   const [templatePrompt, setTemplatePrompt] = useState<WorkoutSummary | null>(null);
   const [templateName, setTemplateName] = useState('');
+  // Active workout overwrite confirmation
+  const [pendingOverwrite, setPendingOverwrite] = useState<{ activeId: number; summary: WorkoutSummary } | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -97,11 +100,7 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
   };
 
   // --- Use as New Workout ---
-  const useAsWorkout = async (ws: WorkoutSummary) => {
-    const active = await getActiveWorkout();
-    if (active) {
-      // Confirm overwrite would go here — for now, just replace
-    }
+  const stageWorkoutSummary = async (ws: WorkoutSummary) => {
     const draft = {
       exercises: ws.exercises.map(e => ({
         exerciseId: e.exercise.id!,
@@ -110,6 +109,23 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
     };
     await saveDraftWorkout(draft);
     onNavigate?.('workout');
+  };
+
+  const useAsWorkout = async (ws: WorkoutSummary) => {
+    const active = await getActiveWorkout();
+    if (active?.id !== undefined) {
+      setPendingOverwrite({ activeId: active.id, summary: ws });
+      return;
+    }
+    await stageWorkoutSummary(ws);
+  };
+
+  const confirmOverwriteActiveWorkout = async () => {
+    if (!pendingOverwrite) return;
+    const { activeId, summary } = pendingOverwrite;
+    setPendingOverwrite(null);
+    await abandonActiveWorkout(activeId);
+    await stageWorkoutSummary(summary);
   };
 
   const saveTemplate = async (name: string) => {
@@ -503,6 +519,16 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={!!pendingOverwrite}
+        title="Workout Already Active"
+        message="You already have an active workout in progress. Discard the active workout and load this one as a new draft?"
+        confirmLabel="Discard & Load"
+        destructive
+        onConfirm={confirmOverwriteActiveWorkout}
+        onCancel={() => setPendingOverwrite(null)}
+      />
     </div>
   );
 }

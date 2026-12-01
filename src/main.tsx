@@ -13,13 +13,12 @@ import { seedIfEmpty } from './gainz-db';
 import { initPwa } from './pwa';
 import App from './App';
 
-// Seed exercise library on first run
-seedIfEmpty();
-
 // Register service worker for offline support
 initPwa(({ update }) => {
-  // Show a small in-app update prompt
+  // Replace any existing update bar so repeated prompts never stack
+  document.getElementById('gainz-update-bar')?.remove();
   const bar = document.createElement('div');
+  bar.id = 'gainz-update-bar';
   bar.style.cssText = `
     position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%);
     max-width: 440px; width: calc(100% - 24px); z-index: 1000;
@@ -39,8 +38,19 @@ initPwa(({ update }) => {
   document.body.appendChild(bar);
 });
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+async function bootstrap() {
+  // Ensure the default exercise library is seeded before screens mount on first run.
+  try {
+    await seedIfEmpty();
+  } catch (err) {
+    console.error('Failed to seed exercise library:', err);
+  }
+
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}
+
+void bootstrap();
