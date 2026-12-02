@@ -1,8 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { db, saveDraftWorkout, getActiveWorkout, abandonActiveWorkout, type Workout, type Exercise, type SetEntry } from '../gainz-db';
 import { calendarDateKey, formatWorkoutTime, getTrainingDate, getTrainingDayKey } from '../training-day';
 import { useTrainingDay } from '../useTrainingDay';
 import ConfirmDialog from './ConfirmDialog';
+import HoldToEditButton, { HoldToEditArea } from './ExerciseButton';
+import WorkoutEditor from './WorkoutEditor';
 
 type ViewMode = 'list' | 'calendar';
 
@@ -21,6 +23,7 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
   const [workouts, setWorkouts] = useState<WorkoutSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [editingWorkoutId, setEditingWorkoutId] = useState<number | null>(null);
   // Calendar state
   const [calMonth, setCalMonth] = useState(() => {
     const now = getTrainingDate();
@@ -33,36 +36,38 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
   // Active workout overwrite confirmation
   const [pendingOverwrite, setPendingOverwrite] = useState<{ activeId: number; summary: WorkoutSummary } | null>(null);
 
-  useEffect(() => {
-    (async () => {
-      const finished = await db.workouts
-        .where('endedAt').above(0)
-        .reverse()
-        .sortBy('startedAt');
+  const loadWorkouts = useCallback(async () => {
+    const finished = await db.workouts
+      .where('endedAt').above(0)
+      .reverse()
+      .sortBy('startedAt');
 
-      const summaries: WorkoutSummary[] = [];
-      for (const w of finished) {
-        const weRows = (await db.workoutExercises.where('workoutId').equals(w.id!).toArray())
+    const summaries: WorkoutSummary[] = [];
+    for (const w of finished) {
+      const weRows = (await db.workoutExercises.where('workoutId').equals(w.id!).toArray())
+        .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
+      const exercises: WorkoutSummary['exercises'] = [];
+      let setCount = 0;
+      for (const we of weRows) {
+        const ex = await db.exercises.get(we.exerciseId);
+        if (!ex) continue;
+        const sets = (await db.sets.where('workoutExerciseId').equals(we.id!).toArray())
           .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
-        const exercises: WorkoutSummary['exercises'] = [];
-        let setCount = 0;
-        for (const we of weRows) {
-          const ex = await db.exercises.get(we.exerciseId);
-          if (!ex) continue;
-          const sets = (await db.sets.where('workoutExerciseId').equals(we.id!).toArray())
-            .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
-          const realSets = sets.filter(s => s.reps > 0);
-          exercises.push({ exercise: ex, sets: realSets });
-          setCount += realSets.length;
-        }
-        if (exercises.length > 0) {
-          summaries.push({ workout: w, exercises, setCount });
-        }
+        const realSets = sets.filter(s => s.reps > 0);
+        exercises.push({ exercise: ex, sets: realSets });
+        setCount += realSets.length;
       }
-      setWorkouts(summaries);
-      setLoading(false);
-    })();
+      if (exercises.length > 0) {
+        summaries.push({ workout: w, exercises, setCount });
+      }
+    }
+    setWorkouts(summaries);
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    void loadWorkouts();
+  }, [loadWorkouts]);
 
   // --- Calendar helpers ---
   const daysInMonth = (year: number, month: number) => new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
@@ -214,8 +219,11 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                   overflow: 'hidden',
                 }}
               >
-                <button
+                <HoldToEditButton
+                  onEdit={() => setEditingWorkoutId(ws.workout.id!)}
                   onClick={() => setExpandedId(expandedId === ws.workout.id ? null : ws.workout.id!)}
+                  aria-expanded={expandedId === ws.workout.id}
+                  title="Tap to expand, hold to edit workout (or press Shift+F10)"
                   style={{
                     width: '100%',
                     padding: '14px 16px',
@@ -237,11 +245,14 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                   <div style={{ color: 'var(--muted)', fontSize: 13 }}>
                     {formatDuration(ws.workout.startedAt, ws.workout.endedAt)}
                   </div>
-                </button>
+                </HoldToEditButton>
 
                 {/* Expanded detail */}
                 {expandedId === ws.workout.id && (
-                  <div style={{ borderTop: '1px solid var(--border)', padding: '12px 16px' }}>
+                  <HoldToEditArea
+                    onEdit={() => setEditingWorkoutId(ws.workout.id!)}
+                    style={{ borderTop: '1px solid var(--border)', padding: '12px 16px' }}
+                  >
                     {ws.exercises.map((ex, i) => (
                       <div key={i} style={{ marginBottom: i < ws.exercises.length - 1 ? 12 : 0 }}>
                         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
@@ -264,6 +275,7 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                       </div>
                     ))}
                     <button
+                      type="button"
                       onClick={() => useAsWorkout(ws)}
                       style={{
                         width: '100%',
@@ -279,6 +291,7 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                       USE AS NEW WORKOUT
                     </button>
                     <button
+                      type="button"
                       onClick={() => { setTemplatePrompt(ws); setTemplateName(''); }}
                       style={{
                         width: '100%',
@@ -293,7 +306,7 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                     >
                       SAVE TEMPLATE
                     </button>
-                  </div>
+                  </HoldToEditArea>
                 )}
               </div>
             ))
@@ -529,6 +542,25 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
         onConfirm={confirmOverwriteActiveWorkout}
         onCancel={() => setPendingOverwrite(null)}
       />
+
+      {editingWorkoutId !== null && (
+        <WorkoutEditor
+          workoutId={editingWorkoutId}
+          onClose={() => setEditingWorkoutId(null)}
+          onSaved={() => {
+            setEditingWorkoutId(null);
+            void loadWorkouts();
+          }}
+          onDeleted={deletedId => {
+            setEditingWorkoutId(null);
+            setExpandedId(current => current === deletedId ? null : current);
+            void loadWorkouts();
+          }}
+          onExerciseUpdated={() => {
+            void loadWorkouts();
+          }}
+        />
+      )}
     </div>
   );
 }
