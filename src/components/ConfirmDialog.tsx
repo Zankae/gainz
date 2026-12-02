@@ -54,6 +54,7 @@ export default function ConfirmDialog({
         </div>
         <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
           <button
+            type="button"
             onClick={onCancel}
             style={{
               padding: '10px 18px',
@@ -67,6 +68,7 @@ export default function ConfirmDialog({
             Cancel
           </button>
           <button
+            type="button"
             onClick={onConfirm}
             style={{
               padding: '10px 18px',

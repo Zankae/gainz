@@ -27,6 +27,7 @@
 
 /* ---------------- DARK (default) ---------------- */
 html[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #0E1116;          /* app background — the darkest surface */
   --surface: #171C24;     /* cards — lighter than the background */
   --surface-2: #1F2630;   /* inputs, raised chips, steppers */
@@ -52,6 +53,7 @@ html[data-theme="dark"] {
    lightness. --accent is darkened from the dark-mode value so it
    still passes contrast on a near-white card. */
 html[data-theme="light"] {
+  color-scheme: light;
   --bg: #EBE7DE;          /* warm off-white — DARKER than the cards */
   --surface: #FBFAF7;     /* cards — near white */
   --surface-2: #E3DED2;   /* inputs, raised chips — darker than cards */

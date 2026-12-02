@@ -1,0 +1,285 @@
+import {
+  db,
+  normalizeReps,
+  normalizeWeight,
+  type Exercise,
+  type SetEntry,
+  type Workout,
+} from './gainz-db';
+import { TRAINING_TIME_ZONE } from './training-day';
+
+export interface EditableWorkoutExerciseInput {
+  exerciseId: number;
+  sets: Array<{ weightKg: number; reps: number }>;
+}
+
+export interface SaveEditedWorkoutInput {
+  startedAt: number;
+  endedAt: number;
+  exercises: EditableWorkoutExerciseInput[];
+}
+
+export interface LoadedWorkoutExercise {
+  key: string;
+  exerciseId: number;
+  exercise?: Exercise;
+  sets: SetEntry[];
+}
+
+export interface LoadedWorkoutForEdit {
+  workout: Workout;
+  exercises: LoadedWorkoutExercise[];
+}
+
+const stockholmDateTimeParts = new Intl.DateTimeFormat('en-GB', {
+  timeZone: TRAINING_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function readStockholmParts(at: number) {
+  const parts = stockholmDateTimeParts.formatToParts(at);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find(part => part.type === type)!.value;
+  return {
+    year: get('year'),
+    month: get('month'),
+    day: get('day'),
+    hour: get('hour'),
+    minute: get('minute'),
+  };
+}
+
+/** Format an epoch timestamp as YYYY-MM-DD in Sweden wall-clock time for <input type="date">. */
+export function toWorkoutDateInput(at: number): string {
+  const { year, month, day } = readStockholmParts(at);
+  return `${year}-${month}-${day}`;
+}
+
+/** Format an epoch timestamp as HH:MM in Sweden wall-clock time for <input type="time">. */
+export function toWorkoutTimeInput(at: number): string {
+  const { hour, minute } = readStockholmParts(at);
+  return `${hour}:${minute}`;
+}
+
+/** Convert a Sweden wall-clock date (YYYY-MM-DD) and time (HH:MM) into UTC epoch milliseconds. */
+export function stockholmDateTimeToEpoch(dateStr: string, timeStr: string): number {
+  const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  const timeMatch = /^(\d{2}):(\d{2})$/.exec(timeStr.trim());
+  if (!dateMatch || !timeMatch) {
+    throw new Error('Enter a valid date and time.');
+  }
+
+  const year = Number(dateMatch[1]);
+  const month = Number(dateMatch[2]);
+  const day = Number(dateMatch[3]);
+  const hour = Number(timeMatch[1]);
+  const minute = Number(timeMatch[2]);
+
+  const calendarCheck = new Date(Date.UTC(year, month - 1, day));
+  if (
+    calendarCheck.getUTCFullYear() !== year
+    || calendarCheck.getUTCMonth() !== month - 1
+    || calendarCheck.getUTCDate() !== day
+    || hour < 0 || hour > 23
+    || minute < 0 || minute > 59
+  ) {
+    throw new Error('Enter a valid date and time.');
+  }
+
+  const targetWallMs = Date.UTC(year, month - 1, day, hour, minute);
+  let guess = targetWallMs;
+  for (let i = 0; i < 3; i++) {
+    const wall = readStockholmParts(guess);
+    const wallMs = Date.UTC(
+      Number(wall.year),
+      Number(wall.month) - 1,
+      Number(wall.day),
+      Number(wall.hour),
+      Number(wall.minute),
+    );
+    const diff = targetWallMs - wallMs;
+    if (diff === 0) break;
+    guess += diff;
+  }
+  return guess;
+}
+
+/**
+ * Resolve edited date/start/end inputs into epoch timestamps.
+ * Unchanged inputs preserve the exact original millisecond timestamps.
+ * When end time is earlier than start time (e.g. 23:30 -> 00:45), it rolls over to the next day.
+ */
+export function resolveEditedWorkoutTimes(
+  original: Pick<Workout, 'startedAt' | 'endedAt'>,
+  dateStr: string,
+  startTimeStr: string,
+  endTimeStr: string,
+): { startedAt: number; endedAt: number } {
+  const origDate = toWorkoutDateInput(original.startedAt);
+  const origStart = toWorkoutTimeInput(original.startedAt);
+  const origEnd = toWorkoutTimeInput(original.endedAt);
+
+  if (dateStr === origDate && startTimeStr === origStart && endTimeStr === origEnd) {
+    return { startedAt: original.startedAt, endedAt: original.endedAt };
+  }
+
+  const startedAt = stockholmDateTimeToEpoch(dateStr, startTimeStr);
+
+  if (startTimeStr === origStart && endTimeStr === origEnd && startTimeStr === endTimeStr) {
+    const duration = Math.max(1, original.endedAt - original.startedAt);
+    return { startedAt, endedAt: startedAt + duration };
+  }
+
+  if (startTimeStr === endTimeStr) {
+    throw new Error('End time must be different from start time.');
+  }
+
+  let endedAt = stockholmDateTimeToEpoch(dateStr, endTimeStr);
+  if (endedAt <= startedAt) {
+    const [year, month, day] = dateStr.split('-').map(Number);
+    const nextDate = new Date(Date.UTC(year, month - 1, day + 1)).toISOString().slice(0, 10);
+    endedAt = stockholmDateTimeToEpoch(nextDate, endTimeStr);
+  }
+  return { startedAt, endedAt };
+}
+
+/** Load a finished workout, its ordered exercises, and completed sets for editing. */
+export async function loadWorkoutForEdit(workoutId: number): Promise<LoadedWorkoutForEdit> {
+  return db.transaction('r', db.workouts, db.workoutExercises, db.sets, db.exercises, async () => {
+    const workout = await db.workouts.get(workoutId);
+    if (!workout) throw new Error('This workout no longer exists.');
+    if (workout.endedAt <= 0) throw new Error('Finish this workout before editing it in History.');
+
+    const weRows = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
+      .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
+    const library = await db.exercises.bulkGet(weRows.map(we => we.exerciseId));
+
+    const exercises: LoadedWorkoutExercise[] = [];
+    for (let i = 0; i < weRows.length; i++) {
+      const we = weRows[i];
+      const sets = (await db.sets.where('workoutExerciseId').equals(we.id!).toArray())
+        .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0))
+        .filter(set => set.reps > 0);
+      exercises.push({
+        key: `we-${we.id ?? i}`,
+        exerciseId: we.exerciseId,
+        exercise: library[i],
+        sets,
+      });
+    }
+
+    return { workout, exercises };
+  });
+}
+
+/**
+ * Edit a finished workout in place inside a single transaction.
+ * Keeps workoutExercises/sets orders strictly contiguous (0..n-1) with monotonic performedAt
+ * anchored to `startedAt`, and never modifies active workouts, drafts, templates, or other data.
+ */
+export async function saveEditedWorkout(
+  workoutId: number,
+  input: SaveEditedWorkoutInput,
+): Promise<Workout> {
+  if (!Number.isFinite(input.startedAt) || input.startedAt <= 0) {
+    throw new Error('Enter a valid workout date and start time.');
+  }
+  if (!Number.isFinite(input.endedAt) || input.endedAt <= input.startedAt) {
+    throw new Error('Workout end time must be after start time.');
+  }
+  if (!input.exercises.length) {
+    throw new Error('Add at least one exercise.');
+  }
+
+  const validatedExercises = input.exercises.map(exercise => {
+    if (!Number.isInteger(exercise.exerciseId) || exercise.exerciseId <= 0) {
+      throw new Error('Invalid exercise.');
+    }
+    if (!exercise.sets.length) {
+      throw new Error('Each exercise needs at least one set.');
+    }
+    return {
+      exerciseId: exercise.exerciseId,
+      sets: exercise.sets.map(set => {
+        const weightKg = normalizeWeight(set.weightKg);
+        const reps = normalizeReps(set.reps);
+        if (reps < 1) {
+          throw new Error('Every set needs at least 1 rep.');
+        }
+        return { weightKg, reps };
+      }),
+    };
+  });
+
+  return db.transaction('rw', db.workouts, db.workoutExercises, db.sets, db.exercises, async () => {
+    const existing = await db.workouts.get(workoutId);
+    if (!existing) throw new Error('This workout no longer exists.');
+    if (existing.endedAt <= 0) throw new Error('Active workouts cannot be edited from History.');
+
+    const uniqueIds = [...new Set(validatedExercises.map(ex => ex.exerciseId))];
+    if ((await db.exercises.bulkGet(uniqueIds)).some(ex => !ex)) {
+      throw new Error('Remove exercises that are no longer in your library.');
+    }
+
+    const updated: Workout = {
+      ...existing,
+      startedAt: input.startedAt,
+      endedAt: input.endedAt,
+    };
+    await db.workouts.update(workoutId, {
+      startedAt: updated.startedAt,
+      endedAt: updated.endedAt,
+    });
+
+    const oldWeRows = await db.workoutExercises.where('workoutId').equals(workoutId).toArray();
+    const oldWeIds = oldWeRows.map(row => row.id).filter((id): id is number => id !== undefined);
+    if (oldWeIds.length) {
+      await db.sets.where('workoutExerciseId').anyOf(oldWeIds).delete();
+    }
+    await db.sets.where('workoutId').equals(workoutId).delete();
+    await db.workoutExercises.where('workoutId').equals(workoutId).delete();
+
+    let sequence = 0;
+    for (const [exerciseOrder, exercise] of validatedExercises.entries()) {
+      const workoutExerciseId = await db.workoutExercises.add({
+        workoutId,
+        exerciseId: exercise.exerciseId,
+        order: exerciseOrder,
+      });
+      await db.sets.bulkAdd(exercise.sets.map((set, setOrder) => ({
+        workoutExerciseId,
+        workoutId,
+        exerciseId: exercise.exerciseId,
+        performedAt: updated.startedAt + sequence++,
+        order: setOrder,
+        weightKg: set.weightKg,
+        reps: set.reps,
+      })));
+    }
+
+    return updated;
+  });
+}
+
+/** Delete a finished workout and all of its exercises and sets; never deletes an active workout. */
+export async function deleteFinishedWorkout(workoutId: number): Promise<void> {
+  await db.transaction('rw', db.workouts, db.workoutExercises, db.sets, async () => {
+    const workout = await db.workouts.get(workoutId);
+    if (!workout) return;
+    if (workout.endedAt <= 0) {
+      throw new Error('Active workouts cannot be deleted from History.');
+    }
+    const oldWeRows = await db.workoutExercises.where('workoutId').equals(workoutId).toArray();
+    const oldWeIds = oldWeRows.map(row => row.id).filter((id): id is number => id !== undefined);
+    if (oldWeIds.length) {
+      await db.sets.where('workoutExerciseId').anyOf(oldWeIds).delete();
+    }
+    await db.sets.where('workoutId').equals(workoutId).delete();
+    await db.workoutExercises.where('workoutId').equals(workoutId).delete();
+    await db.workouts.delete(workoutId);
+  });
+}

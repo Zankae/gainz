@@ -1,0 +1,25 @@
+.workout-time-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.workout-time-field {
+  min-width: 0;
+}
+
+.workout-editor .template-exercise-tools button:last-child {
+  margin-left: 0;
+}
+
+.workout-delete-button {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 16px;
+  border-radius: var(--radius-sm);
+  background: var(--loss-dim);
+  color: var(--loss);
+  font-size: 14px;
+  font-weight: 600;
+}
