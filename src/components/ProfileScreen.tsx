@@ -16,6 +16,9 @@ import {
 } from '../gainz-db';
 
 import { GROUPS } from '../exercise-options';
+import { useExpandedGraph } from '../expanded-graph-context';
+import { buildBodyweightDetail } from '../expanded-graph-math';
+import ChartDetails, { ChartPointButton, HoldToExpandChart } from './ChartDetails';
 import ExerciseButton from './ExerciseButton';
 import ExerciseEditor from './ExerciseEditor';
 import StepperInput from './StepperInput';
@@ -420,6 +423,8 @@ export default function ProfileScreen() {
 /* ---- Bodyweight line chart ---- */
 
 function BodyweightLineChart({ data, theme }: { data: BodyweightEntry[]; theme: string }) {
+  const { openExpandedGraph } = useExpandedGraph();
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const W = 320;
   const H = 180;
   const PAD = { top: 16, right: 16, bottom: 28, left: 40 };
@@ -436,7 +441,13 @@ function BodyweightLineChart({ data, theme }: { data: BodyweightEntry[]; theme: 
     };
   }, [theme]);
 
-  if (data.length < 2) {
+  // Sort chronologically ascending
+  const sorted = useMemo(
+    () => [...data].sort((a, b) => a.at - b.at || (a.id ?? 0) - (b.id ?? 0)),
+    [data],
+  );
+
+  if (sorted.length < 2) {
     return (
       <div style={{
         background: 'var(--surface)', borderRadius: 'var(--radius)', padding: 16,
@@ -447,8 +458,6 @@ function BodyweightLineChart({ data, theme }: { data: BodyweightEntry[]; theme: 
     );
   }
 
-  // Sort chronologically ascending
-  const sorted = [...data].sort((a, b) => a.at - b.at);
   const vals = sorted.map(d => d.kg);
   const min = Math.min(...vals) - 1;
   const max = Math.max(...vals) + 1;
@@ -458,50 +467,85 @@ function BodyweightLineChart({ data, theme }: { data: BodyweightEntry[]; theme: 
   const y = (v: number) => PAD.top + plotH - ((v - min) / range) * plotH;
 
   const pathD = sorted.map((d, i) => `${i === 0 ? 'M' : 'L'} ${x(i)} ${y(d.kg)}`).join(' ');
+  const activeIdx = selectedIdx !== null && selectedIdx < sorted.length ? selectedIdx : null;
+  const activeDetail = activeIdx !== null ? buildBodyweightDetail(sorted, activeIdx) : null;
+  const hitW = Math.min(28, Math.max(12, plotW / sorted.length));
 
   return (
-    <div style={{ background: 'var(--surface)', borderRadius: 'var(--radius)', padding: '8px 4px' }}>
-      <div style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.05em', padding: '4px 12px 0' }}>
-        Bodyweight
-      </div>
-      <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{ maxWidth: W }}>
-        {/* Gridlines */}
-        {Array.from({ length: 4 }, (_, i) => {
-          const v = min + (range / 4) * i;
-          const gy = y(v);
-          return (
-            <g key={i}>
-              <line x1={PAD.left} x2={W - PAD.right} y1={gy} y2={gy} stroke={colors.grid} strokeWidth="0.5" />
-              <text x={PAD.left - 4} y={gy + 4} textAnchor="end" fill={colors.muted} fontSize="9">
-                {v.toFixed(1)}
+    <>
+      <HoldToExpandChart
+        onExpand={() => {
+          setSelectedIdx(null);
+          openExpandedGraph({ kind: 'bodyweight', entries: data });
+        }}
+        style={{ background: 'var(--surface)', borderRadius: 'var(--radius)', padding: '8px 4px' }}
+      >
+        <div style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.05em', padding: '4px 12px 0' }}>
+          Bodyweight
+        </div>
+        <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{ maxWidth: W }}>
+          {/* Gridlines */}
+          {Array.from({ length: 4 }, (_, i) => {
+            const v = min + (range / 4) * i;
+            const gy = y(v);
+            return (
+              <g key={i}>
+                <line x1={PAD.left} x2={W - PAD.right} y1={gy} y2={gy} stroke={colors.grid} strokeWidth="0.5" />
+                <text x={PAD.left - 4} y={gy + 4} textAnchor="end" fill={colors.muted} fontSize="9">
+                  {v.toFixed(1)}
+                </text>
+              </g>
+            );
+          })}
+
+          {/* X labels — show only first, middle, last for many points */}
+          {(sorted.length <= 8 ? sorted : [sorted[0], sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]]).map((d, i) => {
+            const idx = sorted.indexOf(d);
+            return (
+              <text key={i} x={x(idx)} y={H - 6} textAnchor="middle" fill={colors.muted} fontSize="8">
+                {new Date(d.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
               </text>
-            </g>
-          );
-        })}
+            );
+          })}
 
-        {/* X labels — show only first, middle, last for many points */}
-        {(sorted.length <= 8 ? sorted : [sorted[0], sorted[Math.floor(sorted.length / 2)], sorted[sorted.length - 1]]).map((d, i) => {
-          const idx = sorted.indexOf(d);
-          return (
-            <text key={i} x={x(idx)} y={H - 6} textAnchor="middle" fill={colors.muted} fontSize="8">
-              {new Date(d.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-            </text>
-          );
-        })}
+          {/* Area fill */}
+          <path d={`${pathD} L ${x(sorted.length - 1)} ${y(min)} L ${x(0)} ${y(min)} Z`}
+            fill={colors.accent} opacity="0.1" />
 
-        {/* Area fill */}
-        <path d={`${pathD} L ${x(sorted.length - 1)} ${y(min)} L ${x(0)} ${y(min)} Z`}
-          fill={colors.accent} opacity="0.1" />
+          {/* Line */}
+          <path d={pathD} fill="none" stroke={colors.accent} strokeWidth="2" strokeLinejoin="round" />
 
-        {/* Line */}
-        <path d={pathD} fill="none" stroke={colors.accent} strokeWidth="2" strokeLinejoin="round" />
+          {/* Dots & tappable hit columns */}
+          {sorted.map((d, i) => {
+            const cx = x(i);
+            const cy = y(d.kg);
+            const pressed = activeIdx === i;
+            return (
+              <g key={d.id ?? i}>
+                <circle cx={cx} cy={cy} r={pressed ? 4.5 : 3} fill={colors.accent} />
+                <ChartPointButton
+                  x={cx - hitW / 2}
+                  y={PAD.top}
+                  width={hitW}
+                  height={plotH}
+                  label={`${new Date(d.at).toLocaleDateString()} · ${d.kg.toFixed(2)} kg`}
+                  pressed={pressed}
+                  onSelect={() => setSelectedIdx(i)}
+                />
+              </g>
+            );
+          })}
+        </svg>
+      </HoldToExpandChart>
 
-        {/* Dots */}
-        {sorted.map((d, i) => (
-          <circle key={i} cx={x(i)} cy={y(d.kg)} r="3" fill={colors.accent} />
-        ))}
-      </svg>
-    </div>
+      {activeDetail && (
+        <ChartDetails
+          title={activeDetail.title}
+          onClose={() => setSelectedIdx(null)}
+          stats={activeDetail.stats}
+        />
+      )}
+    </>
   );
 }
 

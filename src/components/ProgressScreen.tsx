@@ -2,8 +2,9 @@ import { useState, useEffect, useMemo } from 'react';
 import { db, chartRowsForAllExercises, chartRowsForExercise, type ChartSetRow, type Exercise } from '../gainz-db';
 import { buildVolumePeriods, type VolumePeriod } from '../gainz-volume';
 import { useTheme } from '../theme';
+import { useExpandedGraph } from '../expanded-graph-context';
 import CandlestickChart from './CandlestickChart';
-import ChartDetails, { ChartPointButton } from './ChartDetails';
+import ChartDetails, { ChartPointButton, HoldToExpandChart } from './ChartDetails';
 import type { Period } from '../gainz-candles';
 
 const PROGRESS_TABS = [
@@ -50,6 +51,7 @@ export default function ProgressScreen() {
     [exercises, selectedExId],
   );
   const volumeScope = tab === 'total-volume' ? 'all' : selectedExId;
+  const volumeTitle = tab === 'total-volume' ? 'Total Volume' : (selectedExercise?.name ?? 'Volume');
 
   return (
     <div style={{ padding: '12px 16px', paddingBottom: 80, overflow: 'hidden' }}>
@@ -91,7 +93,7 @@ export default function ProgressScreen() {
               }}>{p.label}</button>
             ))}
           </div>
-          <VolumeChart key={volumeScope ?? 'none'} scope={volumeScope} period={volPeriod} />
+          <VolumeChart key={volumeScope ?? 'none'} scope={volumeScope} title={volumeTitle} period={volPeriod} />
         </>
       )}
     </div>
@@ -100,7 +102,8 @@ export default function ProgressScreen() {
 
 /* ---- Volume bar chart ---- */
 
-function VolumeChart({ scope, period }: { scope: 'all' | number | null; period: Period }) {
+function VolumeChart({ scope, title, period }: { scope: 'all' | number | null; title: string; period: Period }) {
+  const { openExpandedGraph } = useExpandedGraph();
   const [rows, setRows] = useState<ChartSetRow[] | 'error'>();
 
   useEffect(() => {
@@ -119,10 +122,41 @@ function VolumeChart({ scope, period }: { scope: 'all' | number | null; period: 
   if (rows === 'error') {
     return <div role="alert" style={{ padding: 40, textAlign: 'center', color: 'var(--muted)' }}>Could not load workout volume.</div>;
   }
-  return <VolumeBarChart key={period} data={data} showExerciseCount={scope === 'all'} loading={scope !== null && rows === undefined} />;
+
+  const handleExpand = () => {
+    if (scope === null || !rows || data.length === 0) return;
+    openExpandedGraph({
+      kind: 'volume',
+      scope,
+      title,
+      subtitle: scope === 'all' ? 'All Exercises' : 'Volume',
+      initialPeriod: period,
+      rows,
+    });
+  };
+
+  return (
+    <VolumeBarChart
+      key={period}
+      data={data}
+      showExerciseCount={scope === 'all'}
+      loading={scope !== null && rows === undefined}
+      onExpand={handleExpand}
+    />
+  );
 }
 
-function VolumeBarChart({ data, loading, showExerciseCount }: { data: VolumePeriod[]; loading: boolean; showExerciseCount: boolean }) {
+function VolumeBarChart({
+  data,
+  loading,
+  showExerciseCount,
+  onExpand,
+}: {
+  data: VolumePeriod[];
+  loading: boolean;
+  showExerciseCount: boolean;
+  onExpand: () => void;
+}) {
   const { theme } = useTheme();
   const [selected, setSelected] = useState<VolumePeriod | null>(null);
 
@@ -161,46 +195,54 @@ function VolumeBarChart({ data, loading, showExerciseCount }: { data: VolumePeri
   const labelStep = Math.ceil((data[0].key.length * 5 + 4) / gap);
 
   return (
-    <div style={{ background: 'var(--surface)', borderRadius: 'var(--radius)', padding: 8 }}>
-      <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{ maxWidth: W }}>
-        {/* Gridlines */}
-        {[0, 0.25, 0.5, 0.75, 1].map((ratio, i) => {
-          const y = PAD.top + plotH - ratio * plotH;
-          const val = maxV * ratio;
-          return (
-            <g key={i}>
-              <line x1={PAD.left} x2={W - PAD.right} y1={y} y2={y} stroke={colors.grid} strokeWidth="0.5" />
-              <text x={PAD.left - 6} y={y + 4} textAnchor="end" fill={colors.muted} fontSize="9">
-                {Math.round(val)}
-              </text>
-            </g>
-          );
-        })}
+    <>
+      <HoldToExpandChart
+        onExpand={() => {
+          setSelected(null);
+          onExpand();
+        }}
+        style={{ background: 'var(--surface)', borderRadius: 'var(--radius)', padding: 8 }}
+      >
+        <svg width="100%" viewBox={`0 0 ${W} ${H}`} style={{ maxWidth: W }}>
+          {/* Gridlines */}
+          {[0, 0.25, 0.5, 0.75, 1].map((ratio, i) => {
+            const y = PAD.top + plotH - ratio * plotH;
+            const val = maxV * ratio;
+            return (
+              <g key={i}>
+                <line x1={PAD.left} x2={W - PAD.right} y1={y} y2={y} stroke={colors.grid} strokeWidth="0.5" />
+                <text x={PAD.left - 6} y={y + 4} textAnchor="end" fill={colors.muted} fontSize="9">
+                  {Math.round(val)}
+                </text>
+              </g>
+            );
+          })}
 
-        {/* Bars */}
-        {data.map((d, i) => {
-          const barH = Math.max(1, maxV > 0 ? (d.volumeKg / maxV) * plotH : 0);
-          const cx = PAD.left + (i + 0.5) * gap;
-          const baseY = PAD.top + plotH;
-          const pressed = selected?.key === d.key;
-          const hitHeight = Math.max(24, barH);
-          return (
-            <g key={d.key}>
-              <rect x={cx - barW / 2} y={baseY - barH} width={barW} height={barH}
-                fill={colors.accent} rx={2} opacity={pressed ? 1 : 0.8} />
-              <ChartPointButton x={cx - hitWidth / 2} y={baseY - hitHeight} width={hitWidth} height={hitHeight}
-                label={`${d.label} · ${volumeFormat.format(d.volumeKg)} kg`} pressed={pressed} onSelect={() => setSelected(d)} />
-            </g>
-          );
-        })}
+          {/* Bars */}
+          {data.map((d, i) => {
+            const barH = Math.max(1, maxV > 0 ? (d.volumeKg / maxV) * plotH : 0);
+            const cx = PAD.left + (i + 0.5) * gap;
+            const baseY = PAD.top + plotH;
+            const pressed = selected?.key === d.key;
+            const hitHeight = Math.max(24, barH);
+            return (
+              <g key={d.key}>
+                <rect x={cx - barW / 2} y={baseY - barH} width={barW} height={barH}
+                  fill={colors.accent} rx={2} opacity={pressed ? 1 : 0.8} />
+                <ChartPointButton x={cx - hitWidth / 2} y={baseY - hitHeight} width={hitWidth} height={hitHeight}
+                  label={`${d.label} · ${volumeFormat.format(d.volumeKg)} kg`} pressed={pressed} onSelect={() => setSelected(d)} />
+              </g>
+            );
+          })}
 
-        {/* X labels */}
-        {data.map((d, i) => i % labelStep === 0 && (
-          <text key={d.key} x={PAD.left + i * gap + gap / 2} y={H - 6} textAnchor="middle" fill={colors.muted} fontSize="8">
-            {d.key}
-          </text>
-        ))}
-      </svg>
+          {/* X labels */}
+          {data.map((d, i) => i % labelStep === 0 && (
+            <text key={d.key} x={PAD.left + i * gap + gap / 2} y={H - 6} textAnchor="middle" fill={colors.muted} fontSize="8">
+              {d.key}
+            </text>
+          ))}
+        </svg>
+      </HoldToExpandChart>
 
       {selected && (
         <ChartDetails title={selected.label} onClose={() => setSelected(null)} stats={[
@@ -211,7 +253,7 @@ function VolumeBarChart({ data, loading, showExerciseCount }: { data: VolumePeri
           ...(showExerciseCount ? [{ label: 'Exercises', value: selected.exercises.toLocaleString() }] : []),
         ]} />
       )}
-    </div>
+    </>
   );
 }
 

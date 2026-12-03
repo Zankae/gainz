@@ -74,7 +74,10 @@ export function useLongPress(onHold: () => void) {
 
   const pointerHandlers = {
     onPointerDown: (event: ReactPointerEvent) => {
-      if (!event.isPrimary) return;
+      if (!event.isPrimary) {
+        cancelHold();
+        return;
+      }
       cancelHold();
       suppressClick.current = false;
       if (event.button !== 0) return;
