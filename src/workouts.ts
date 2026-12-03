@@ -283,3 +283,33 @@ export async function deleteFinishedWorkout(workoutId: number): Promise<void> {
     await db.workouts.delete(workoutId);
   });
 }
+
+export interface ActiveWorkoutSetCounts {
+  totalSets: number;
+  completedSets: number;
+}
+
+/** Count total and completed (reps > 0) sets across exercises in an active workout. */
+export function countWorkoutSets(
+  exercises: ReadonlyArray<{ sets: ReadonlyArray<{ reps: number }> }>,
+): ActiveWorkoutSetCounts {
+  let totalSets = 0;
+  let completedSets = 0;
+  for (const exercise of exercises) {
+    totalSets += exercise.sets.length;
+    for (const set of exercise.sets) {
+      if (set.reps > 0) completedSets += 1;
+    }
+  }
+  return { totalSets, completedSets };
+}
+
+/** Format the live set counter shown at the top of an active workout. */
+export function formatActiveWorkoutSets(counts: ActiveWorkoutSetCounts): string {
+  const { totalSets, completedSets } = counts;
+  const unit = totalSets === 1 ? 'set' : 'sets';
+  if (completedSets < totalSets) {
+    return `${completedSets} / ${totalSets} ${unit}`;
+  }
+  return `${totalSets} ${unit}`;
+}

@@ -18,7 +18,9 @@ import {
 import { sessionsFromSets } from './gainz-candles';
 import { buildVolumePeriods } from './gainz-volume';
 import {
+  countWorkoutSets,
   deleteFinishedWorkout,
+  formatActiveWorkoutSets,
   loadWorkoutForEdit,
   resolveEditedWorkoutTimes,
   saveEditedWorkout,
@@ -361,5 +363,31 @@ describe('Stockholm workout date and time editing helpers', () => {
 
     // Invalid calendar date fails clearly
     expect(() => stockholmDateTimeToEpoch('2026-02-31', '14:00')).toThrow('valid date');
+  });
+});
+
+describe('active workout set counter', () => {
+  it('counts total and completed (reps > 0) sets across all exercises', () => {
+    expect(countWorkoutSets([])).toEqual({ totalSets: 0, completedSets: 0 });
+    expect(countWorkoutSets([
+      { sets: [{ reps: 0 }] },
+    ])).toEqual({ totalSets: 1, completedSets: 0 });
+    expect(countWorkoutSets([
+      { sets: [{ reps: 10 }, { reps: 8 }, { reps: 8 }] },
+      { sets: [{ reps: 12 }, { reps: 0 }] },
+    ])).toEqual({ totalSets: 5, completedSets: 4 });
+    expect(countWorkoutSets([
+      { sets: [{ reps: 10 }, { reps: 10 }] },
+      { sets: [{ reps: 12 }] },
+    ])).toEqual({ totalSets: 3, completedSets: 3 });
+  });
+
+  it('formats singular, plural, and partially logged set counts cleanly', () => {
+    expect(formatActiveWorkoutSets({ totalSets: 0, completedSets: 0 })).toBe('0 sets');
+    expect(formatActiveWorkoutSets({ totalSets: 1, completedSets: 0 })).toBe('0 / 1 set');
+    expect(formatActiveWorkoutSets({ totalSets: 1, completedSets: 1 })).toBe('1 set');
+    expect(formatActiveWorkoutSets({ totalSets: 12, completedSets: 0 })).toBe('0 / 12 sets');
+    expect(formatActiveWorkoutSets({ totalSets: 12, completedSets: 9 })).toBe('9 / 12 sets');
+    expect(formatActiveWorkoutSets({ totalSets: 12, completedSets: 12 })).toBe('12 sets');
   });
 });
