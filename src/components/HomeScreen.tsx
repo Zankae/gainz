@@ -3,6 +3,8 @@ import { calendarDateKey, formatTrainingDate, getTrainingDate, getTrainingDayKey
 import { useTrainingDay } from '../useTrainingDay';
 import { ensureRoutineTemplates } from '../routine-templates';
 import { templateExercises } from '../templates';
+import { useExpandedGraph } from '../expanded-graph-context';
+import { HoldToExpandChart } from './ChartDetails';
 import HoldToEditButton from './ExerciseButton';
 import TemplateEditor from './TemplateEditor';
 import {
@@ -18,12 +20,14 @@ interface WeeklyDot {
 
 export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' | 'workout' | 'history' | 'progress' | 'profile') => void }) {
   const todayKey = useTrainingDay();
+  const { openExpandedGraph } = useExpandedGraph();
   const [activeWorkout, setActiveWorkout] = useState<Workout | null>(null);
   const [recentWorkout, setRecentWorkout] = useState<Workout | null>(null);
   const [weekCount, setWeekCount] = useState(0);
   const [weekDots, setWeekDots] = useState<WeeklyDot[]>([]);
   const [monthCount, setMonthCount] = useState(0);
   const [monthWorkouts, setMonthWorkouts] = useState<{ day: number; count: number }[]>([]);
+  const [thisMonthWorkouts, setThisMonthWorkouts] = useState<Workout[]>([]);
   const [bodyweight, setBodyweight] = useState<BodyweightEntry | null>(null);
   const [recentPBs, setRecentPBs] = useState<{ exercise: Exercise; weight: number }[]>([]);
   const [loading, setLoading] = useState(true);
@@ -75,6 +79,7 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
       // Monthly
       const thisMonth = finished.filter(w => getTrainingDayKey(w.startedAt).slice(0, 7) === todayKey.slice(0, 7));
       setMonthCount(thisMonth.length);
+      setThisMonthWorkouts(thisMonth);
       const dayMap = new Map<number, number>();
       for (const w of thisMonth) {
         const day = getTrainingDate(w.startedAt).getUTCDate();
@@ -126,7 +131,10 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
     const today = new Date(`${todayKey}T00:00:00Z`);
     const days = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0)).getUTCDate();
     return (
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 1, height: maxH, flex: 1, maxWidth: 200, marginLeft: 8 }}>
+      <HoldToExpandChart
+        onExpand={() => openExpandedGraph({ kind: 'monthly-workouts', todayKey, workouts: thisMonthWorkouts })}
+        style={{ display: 'flex', alignItems: 'flex-end', gap: 1, height: maxH, flex: 1, maxWidth: 200, marginLeft: 8 }}
+      >
         {Array.from({ length: days }, (_, i) => {
           const day = i + 1;
           const entry = monthWorkouts.find(m => m.day === day);
@@ -143,9 +151,9 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
             }} />
           );
         })}
-      </div>
+      </HoldToExpandChart>
     );
-  }, [monthWorkouts, todayKey]);
+  }, [monthWorkouts, thisMonthWorkouts, todayKey, openExpandedGraph]);
 
   const handleLoadTemplate = async (template: Template) => {
     const draftExercises = templateExercises(template);

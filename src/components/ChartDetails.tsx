@@ -1,3 +1,6 @@
+import type { ComponentProps } from 'react';
+import { useLongPress } from '../useLongPress';
+
 interface ChartDetailsProps {
   title: string;
   stats: { label: string; value: string | number; color?: string }[];
@@ -52,3 +55,52 @@ export function ChartPointButton({ x, y, width, height, label, pressed, onSelect
     </rect>
   );
 }
+
+interface HoldToExpandChartProps extends ComponentProps<'div'> {
+  onExpand: () => void;
+  disabled?: boolean;
+}
+
+/**
+ * Wraps any chart surface so holding a finger down (or right-click / Shift+F10)
+ * opens the expanded landscape graph view while preserving normal taps and scrolling.
+ */
+export function HoldToExpandChart({
+  onExpand,
+  disabled = false,
+  style,
+  title = 'Hold to expand in landscape',
+  onClickCapture,
+  ...props
+}: HoldToExpandChartProps) {
+  const { pointerHandlers, suppressClick } = useLongPress(() => {
+    if (!disabled) onExpand();
+  });
+
+  if (disabled) {
+    return <div {...props} style={style} />;
+  }
+
+  return (
+    <div
+      {...props}
+      title={title}
+      style={{
+        ...style,
+        userSelect: 'none',
+        WebkitUserSelect: 'none',
+        WebkitTouchCallout: 'none',
+      }}
+      {...pointerHandlers}
+      onClickCapture={event => {
+        if (suppressClick.current) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        onClickCapture?.(event);
+      }}
+    />
+  );
+}
+

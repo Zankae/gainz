@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { ThemeProvider } from './theme';
+import { ExpandedGraphProvider } from './expanded-graph-context';
 import WorkoutScreen from './components/WorkoutScreen';
 import HomeScreen from './components/HomeScreen';
 import HistoryScreen from './components/HistoryScreen';
@@ -92,57 +93,59 @@ export default function App() {
 
   return (
     <ThemeProvider>
-      <div style={{ height: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div
-          ref={scrollContainerRef}
-          style={{ flex: 1, overflowY: 'auto', paddingBottom: 'calc(var(--nav-h) + env(safe-area-inset-bottom, 0px))' }}
-        >
-          {tab === 'home' && <HomeScreen onNavigate={setTab} />}
-          {tab === 'workout' && (
-            <WorkoutScreen
-              autoStart={autoStartWorkout}
-              onAutoStartConsumed={handleAutoStartConsumed}
-            />
-          )}
-          {tab === 'history' && <HistoryScreen onNavigate={setTab} />}
-          {tab === 'progress' && <ProgressScreen />}
-          {tab === 'profile' && <ProfileScreen />}
-        </div>
+      <ExpandedGraphProvider>
+        <div style={{ height: '100dvh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          <div
+            ref={scrollContainerRef}
+            style={{ flex: 1, overflowY: 'auto', paddingBottom: 'calc(var(--nav-h) + env(safe-area-inset-bottom, 0px))' }}
+          >
+            {tab === 'home' && <HomeScreen onNavigate={setTab} />}
+            {tab === 'workout' && (
+              <WorkoutScreen
+                autoStart={autoStartWorkout}
+                onAutoStartConsumed={handleAutoStartConsumed}
+              />
+            )}
+            {tab === 'history' && <HistoryScreen onNavigate={setTab} />}
+            {tab === 'progress' && <ProgressScreen />}
+            {tab === 'profile' && <ProfileScreen />}
+          </div>
 
-        <nav style={{
-          position: 'fixed',
-          bottom: 0,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          width: '100%',
-          maxWidth: 480,
-          height: 'calc(var(--nav-h) + env(safe-area-inset-bottom, 0px))',
-          display: 'flex',
-          background: 'var(--surface)',
-          borderTop: '1px solid var(--border)',
-          paddingBottom: 'env(safe-area-inset-bottom, 0px)',
-          zIndex: 100,
-        }}>
-          {TABS.map((t) => (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              style={{
-                flex: 1,
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 2,
-                color: tab === t.key ? 'var(--accent)' : 'var(--muted)',
-              }}
-            >
-              <NavIcon name={t.icon} active={tab === t.key} />
-              <span style={{ fontSize: 10, fontWeight: 500 }}>{t.label}</span>
-            </button>
-          ))}
-        </nav>
-      </div>
+          <nav style={{
+            position: 'fixed',
+            bottom: 0,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            width: '100%',
+            maxWidth: 480,
+            height: 'calc(var(--nav-h) + env(safe-area-inset-bottom, 0px))',
+            display: 'flex',
+            background: 'var(--surface)',
+            borderTop: '1px solid var(--border)',
+            paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+            zIndex: 100,
+          }}>
+            {TABS.map((t) => (
+              <button
+                key={t.key}
+                onClick={() => setTab(t.key)}
+                style={{
+                  flex: 1,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 2,
+                  color: tab === t.key ? 'var(--accent)' : 'var(--muted)',
+                }}
+              >
+                <NavIcon name={t.icon} active={tab === t.key} />
+                <span style={{ fontSize: 10, fontWeight: 500 }}>{t.label}</span>
+              </button>
+            ))}
+          </nav>
+        </div>
+      </ExpandedGraphProvider>
     </ThemeProvider>
   );
 }

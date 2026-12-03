@@ -17,6 +17,7 @@ Track your workouts, see progress with candlestick charts, and keep all your dat
 - Hold a workout day in History's list view (whether collapsed or expanded) to edit its date, time, exercises, order, and sets, or delete the workout
 - Training days roll over at 06:00 Sweden time (Europe/Stockholm), so late-night workouts count toward the previous day across history, summaries, and progress charts
 - View progress with TradingView-style candlestick charts
+- Hold any graph (strength weight/reps, volume, total volume, bodyweight, or monthly workouts) to open a locked-landscape expanded view with pinch-to-zoom, timeline panning, detailed bottom dates, and a collapsible left-side details panel
 - Track your bodyweight over time
 - Hold a logged bodyweight to copy it into the entry field, then press LOG to save a new entry. Show all entries lets you reuse an older weight too.
 - Plan your week in Profile → Routine - Splits: fixed Monday–Sunday rows prefilled with your weekly split, plus editable notes, saved automatically offline and included in backups

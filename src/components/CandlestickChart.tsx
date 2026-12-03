@@ -6,7 +6,8 @@ import {
   type Period, type CandleMetric, type Candle, type Session,
 } from '../gainz-candles';
 import { useTheme } from '../theme';
-import ChartDetails, { ChartPointButton } from './ChartDetails';
+import { useExpandedGraph } from '../expanded-graph-context';
+import ChartDetails, { ChartPointButton, HoldToExpandChart } from './ChartDetails';
 
 interface CandlestickChartProps { exercise: Exercise; }
 
@@ -19,6 +20,7 @@ const METRICS: { key: CandleMetric; label: string }[] = [
 
 export default function CandlestickChart({ exercise }: CandlestickChartProps) {
   const { theme } = useTheme();
+  const { openExpandedGraph } = useExpandedGraph();
   const [period, setPeriod] = useState<Period>('Week');
   const [metric, setMetric] = useState<CandleMetric>('weight');
   const [history, setHistory] = useState<{ exerciseId: number; sessions: Session[] | 'error' }>();
@@ -134,10 +136,23 @@ export default function CandlestickChart({ exercise }: CandlestickChartProps) {
         </div>
       )}
 
-      <div ref={scrollRef} style={{
-        overflowX: layout.scrolls ? 'auto' : 'hidden', background: 'var(--surface)',
-        borderRadius: 'var(--radius)', padding: '8px 0',
-      }}>
+      <HoldToExpandChart
+        ref={scrollRef}
+        onExpand={() => {
+          setSelectedCandle(null);
+          openExpandedGraph({
+            kind: 'strength',
+            exercise,
+            initialPeriod: period,
+            initialMetric: metric,
+            sessions,
+          });
+        }}
+        style={{
+          overflowX: layout.scrolls ? 'auto' : 'hidden', background: 'var(--surface)',
+          borderRadius: 'var(--radius)', padding: '8px 0',
+        }}
+      >
         <svg
           width={layout.scrolls ? svgWidth : '100%'}
           height={layout.scrolls ? CHART_TOTAL_H : undefined}
@@ -204,7 +219,7 @@ export default function CandlestickChart({ exercise }: CandlestickChartProps) {
             );
           })}
         </svg>
-      </div>
+      </HoldToExpandChart>
 
       {selectedCandle && (
         <ChartDetails title={selectedCandle.full} onClose={() => setSelectedCandle(null)} stats={[

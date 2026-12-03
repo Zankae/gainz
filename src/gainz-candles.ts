@@ -307,7 +307,7 @@ export function niceStep(range: number, target = 4): number {
 }
 
 /** Gridline values across [lo, hi], and the value→y mapper. */
-export function priceScale(candles: Candle[], height = CHART.PRICE_H) {
+export function priceScale(candles: Candle[], height: number = CHART.PRICE_H) {
   if (candles.length === 0) {
     return { hi: 1, lo: 0, lines: [] as number[], y: () => height };
   }
