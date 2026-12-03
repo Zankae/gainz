@@ -23,6 +23,7 @@ import ExercisePicker from './ExercisePicker';
 import RestTimer from './RestTimer';
 import ConfirmDialog from './ConfirmDialog';
 import { formatTrainingDate, formatWorkoutTime } from '../training-day';
+import { countWorkoutSets, formatActiveWorkoutSets } from '../workouts';
 
 interface LocalSet {
   id?: number;
@@ -365,6 +366,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
   };
 
   const isRunning = !!workout && workout.endedAt === 0;
+  const activeSetCounts = countWorkoutSets(exercises);
 
   return (
     <div style={{ paddingBottom: 80 }}>
@@ -373,11 +375,36 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: 12,
         padding: '12px 16px',
         borderBottom: '1px solid var(--border)',
       }}>
-        <div style={{ fontFamily: 'var(--font-display)', fontSize: 18, fontWeight: 600 }}>
-          {isRunning ? formatDuration(elapsed) : 'Not started'}
+        <div>
+          <div
+            className={isRunning ? 'num' : undefined}
+            style={{ fontFamily: 'var(--font-display)', fontSize: 18, fontWeight: 600, lineHeight: 1.2 }}
+          >
+            {isRunning ? formatDuration(elapsed) : 'Not started'}
+          </div>
+          {isRunning && (
+            <div
+              className="num"
+              aria-label={
+                activeSetCounts.completedSets < activeSetCounts.totalSets
+                  ? `${activeSetCounts.completedSets} logged of ${activeSetCounts.totalSets} total sets`
+                  : `${activeSetCounts.totalSets} ${activeSetCounts.totalSets === 1 ? 'set' : 'sets'} in workout`
+              }
+              style={{
+                fontSize: 14,
+                fontWeight: 600,
+                color: 'var(--accent)',
+                marginTop: 2,
+                lineHeight: 1.2,
+              }}
+            >
+              {formatActiveWorkoutSets(activeSetCounts)}
+            </div>
+          )}
         </div>
         {isRunning ? (
           <button
