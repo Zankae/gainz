@@ -9,6 +9,36 @@
   min-width: 0;
 }
 
+.workout-note-field {
+  margin-top: 12px;
+}
+
+.workout-editor textarea {
+  display: block;
+  min-width: 0;
+  width: 100%;
+  min-height: 76px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.45;
+  padding: 9px 10px;
+  resize: vertical;
+}
+
+.workout-editor textarea::placeholder {
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+.workout-editor textarea:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
 .workout-editor .template-exercise-tools button:last-child {
   margin-left: 0;
 }

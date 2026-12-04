@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useId } from 'react';
 import {
   db,
   addExerciseToWorkout,
@@ -9,6 +9,9 @@ import {
   getActiveWorkout,
   getDraftWorkout,
   saveDraftWorkout,
+  clearDraftWorkout,
+  updateActiveWorkoutNote,
+  normalizeWorkoutNote,
   startWorkout,
   finishWorkout,
   abandonActiveWorkout,
@@ -24,6 +27,7 @@ import RestTimer from './RestTimer';
 import ConfirmDialog from './ConfirmDialog';
 import { formatTrainingDate, formatWorkoutTime } from '../training-day';
 import { countWorkoutSets, formatActiveWorkoutSets } from '../workouts';
+import './WorkoutNote.css';
 
 interface LocalSet {
   id?: number;
@@ -46,14 +50,20 @@ interface WorkoutScreenProps {
 }
 
 export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }: WorkoutScreenProps) {
+  const noteId = useId();
   const [workout, setWorkout] = useState<Workout | null>(null);
   const [exercises, setExercises] = useState<LocalExercise[]>([]);
+  const [note, setNote] = useState('');
   const [showPicker, setShowPicker] = useState(false);
   const [confirm, setConfirm] = useState<{ title: string; message: string; confirmLabel?: string; onConfirm: () => void; destructive?: boolean } | null>(null);
   const [showSummary, setShowSummary] = useState(false);
-  const [summaryData, setSummaryData] = useState<{ startedAt: number; endedAt: number; setCount: number } | null>(null);
+  const [summaryData, setSummaryData] = useState<{ startedAt: number; endedAt: number; setCount: number; note?: string } | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const noteRef = useRef('');
+  const exercisesRef = useRef<LocalExercise[]>([]);
+  exercisesRef.current = exercises;
+  const noteTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // --- Load state on mount ---
   useEffect(() => {
@@ -68,17 +78,30 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
       if (cancelled) return;
       if (active) {
         setWorkout(active);
+        const activeNote = active.note ?? '';
+        noteRef.current = activeNote;
+        setNote(activeNote);
         await loadWorkoutExercises(active.id!);
       } else {
         const draft = await getDraftWorkout();
         if (cancelled) return;
         if (draft) {
+          const draftNote = draft.note ?? '';
+          noteRef.current = draftNote;
+          setNote(draftNote);
           await loadDraft(draft);
         }
       }
     })();
     return () => { cancelled = true; };
   }, [autoStart, onAutoStartConsumed]);
+
+  useLayoutEffect(() => {
+    const el = noteTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [note]);
 
   // --- Timer for active workouts ---
   useEffect(() => {
@@ -133,16 +156,31 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
   };
 
   // --- Persist draft after every edit (when no active workout) ---
-  const persistDraftIfNeeded = useCallback(async (exs: LocalExercise[]) => {
-    if (workout) return; // Active workout — sets are written to DB directly
+  const persistDraftIfNeeded = useCallback(async (exs: LocalExercise[], noteValue: string = noteRef.current) => {
+    if (workout) return; // Active workout — sets & note are written to DB directly
+    if (exs.length === 0 && !noteValue.trim()) {
+      await clearDraftWorkout();
+      return;
+    }
     const draft = {
       exercises: exs.map(e => ({
         exerciseId: e.exerciseId,
         sets: e.sets.map(s => ({ weightKg: s.weightKg, reps: s.reps })),
       })),
+      ...(noteValue.trim() ? { note: noteValue } : {}),
     };
     await saveDraftWorkout(draft);
   }, [workout]);
+
+  const handleNoteChange = (value: string) => {
+    noteRef.current = value;
+    setNote(value);
+    if (workout && workout.endedAt === 0 && workout.id !== undefined) {
+      void updateActiveWorkoutNote(workout.id, value);
+    } else {
+      void persistDraftIfNeeded(exercisesRef.current, value);
+    }
+  };
 
   // --- Exercise operations ---
   const addExercise = async (exercise: Exercise) => {
@@ -302,12 +340,19 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
       exerciseId: e.exerciseId,
       sets: e.sets.map(s => ({ weightKg: s.weightKg, reps: s.reps })),
     }));
-    const draft = { exercises: draftExercises, updatedAt: Date.now() };
+    const draft = {
+      exercises: draftExercises,
+      ...(noteRef.current.trim() ? { note: noteRef.current } : {}),
+      updatedAt: Date.now(),
+    };
     await saveDraftWorkout(draft);
     const workoutId = await startWorkout(draft);
     const w = await db.workouts.get(workoutId);
     if (w) {
       setWorkout(w);
+      const activeNote = w.note ?? '';
+      noteRef.current = activeNote;
+      setNote(activeNote);
       await loadWorkoutExercises(workoutId);
     }
   };
@@ -329,6 +374,8 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
           await abandonActiveWorkout(workout.id!);
           setWorkout(null);
           setExercises([]);
+          noteRef.current = '';
+          setNote('');
           setConfirm(null);
         },
       });
@@ -336,13 +383,17 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
     }
 
     try {
-      await finishWorkout(workout.id!);
+      const currentNote = noteRef.current;
+      const savedNote = normalizeWorkoutNote(currentNote);
+      await finishWorkout(workout.id!, currentNote);
       const endedAt = Date.now();
       const completedSets = allSets.filter(s => s.reps > 0).length;
-      setSummaryData({ startedAt: workout.startedAt, endedAt, setCount: completedSets });
+      setSummaryData({ startedAt: workout.startedAt, endedAt, setCount: completedSets, note: savedNote });
       setShowSummary(true);
       setWorkout(null);
       setExercises([]);
+      noteRef.current = '';
+      setNote('');
     } catch (err) {
       setConfirm({
         title: 'Cannot Finish',
@@ -440,6 +491,34 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
             START ▶
           </button>
         )}
+      </div>
+
+      {/* Workout note */}
+      <div className="workout-note-section">
+        <div className="workout-note-header">
+          <label htmlFor={noteId} className="workout-note-label">
+            Workout Note
+          </label>
+          {note.trim().length > 0 && (
+            <button
+              type="button"
+              className="workout-note-clear"
+              onClick={() => handleNoteChange('')}
+              aria-label="Clear workout note"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+        <textarea
+          ref={noteTextareaRef}
+          id={noteId}
+          className="workout-note-input"
+          rows={1}
+          placeholder="How did the workout go?"
+          value={note}
+          onChange={e => handleNoteChange(e.target.value)}
+        />
       </div>
 
       <RestTimer />
@@ -673,6 +752,12 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
               <div>Duration: {formatDuration(summaryData.endedAt - summaryData.startedAt)}</div>
               <div>{summaryData.setCount} completed sets</div>
             </div>
+            {summaryData.note && (
+              <div className="workout-note-display" style={{ marginTop: 14, marginBottom: 0 }}>
+                <div className="workout-note-display-label">Workout Note</div>
+                <div className="workout-note-display-text">{summaryData.note}</div>
+              </div>
+            )}
             <button
               onClick={() => { setShowSummary(false); setExercises([]); }}
               style={{

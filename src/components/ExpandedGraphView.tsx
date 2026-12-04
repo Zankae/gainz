@@ -1332,14 +1332,35 @@ export default function ExpandedGraphView({
                 ✕
               </button>
             </div>
-            <dl className="expanded-graph-details-list">
-              {selectedDetail.stats.map(({ label, value, color }) => (
-                <div key={label} className="expanded-graph-details-row">
-                  <dt>{label}</dt>
-                  <dd style={color ? { color } : undefined}>{value}</dd>
+            <div className="expanded-graph-details-content">
+              {selectedDetail.notes && selectedDetail.notes.length > 0 && (
+                <div className="expanded-graph-details-notes">
+                  <div className="expanded-graph-details-notes-heading">
+                    {selectedDetail.notes.length === 1
+                      ? 'Workout Note'
+                      : `Workout Notes (${selectedDetail.notes.length})`}
+                  </div>
+                  <div className="expanded-graph-note-list">
+                    {selectedDetail.notes.map((entry, idx) => (
+                      <div key={idx} className="expanded-graph-note-item">
+                        {entry.label && (
+                          <div className="expanded-graph-note-date">{entry.label}</div>
+                        )}
+                        <div className="expanded-graph-note-text">{entry.text}</div>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              ))}
-            </dl>
+              )}
+              <dl className="expanded-graph-details-list">
+                {selectedDetail.stats.map(({ label, value, color }) => (
+                  <div key={label} className="expanded-graph-details-row">
+                    <dt>{label}</dt>
+                    <dd style={color ? { color } : undefined}>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
           </aside>
         )}
 

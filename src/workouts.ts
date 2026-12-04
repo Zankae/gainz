@@ -2,6 +2,7 @@ import {
   db,
   normalizeReps,
   normalizeWeight,
+  normalizeWorkoutNote,
   type Exercise,
   type SetEntry,
   type Workout,
@@ -16,6 +17,7 @@ export interface EditableWorkoutExerciseInput {
 export interface SaveEditedWorkoutInput {
   startedAt: number;
   endedAt: number;
+  note?: string;
   exercises: EditableWorkoutExerciseInput[];
 }
 
@@ -225,15 +227,20 @@ export async function saveEditedWorkout(
       throw new Error('Remove exercises that are no longer in your library.');
     }
 
+    const nextNote = 'note' in input
+      ? normalizeWorkoutNote(input.note)
+      : normalizeWorkoutNote(existing.note);
     const updated: Workout = {
       ...existing,
       startedAt: input.startedAt,
       endedAt: input.endedAt,
     };
-    await db.workouts.update(workoutId, {
-      startedAt: updated.startedAt,
-      endedAt: updated.endedAt,
-    });
+    if (nextNote !== undefined) {
+      updated.note = nextNote;
+    } else {
+      delete updated.note;
+    }
+    await db.workouts.put(updated);
 
     const oldWeRows = await db.workoutExercises.where('workoutId').equals(workoutId).toArray();
     const oldWeIds = oldWeRows.map(row => row.id).filter((id): id is number => id !== undefined);

@@ -3,6 +3,7 @@ import { db, chartRowsForAllExercises, chartRowsForExercise, type ChartSetRow, t
 import { buildVolumePeriods, type VolumePeriod } from '../gainz-volume';
 import { useTheme } from '../theme';
 import { useExpandedGraph } from '../expanded-graph-context';
+import { formatChartDetailNotes } from '../expanded-graph-math';
 import CandlestickChart from './CandlestickChart';
 import ChartDetails, { ChartPointButton, HoldToExpandChart } from './ChartDetails';
 import type { Period } from '../gainz-candles';
@@ -139,6 +140,7 @@ function VolumeChart({ scope, title, period }: { scope: 'all' | number | null; t
     <VolumeBarChart
       key={period}
       data={data}
+      period={period}
       showExerciseCount={scope === 'all'}
       loading={scope !== null && rows === undefined}
       onExpand={handleExpand}
@@ -148,11 +150,13 @@ function VolumeChart({ scope, title, period }: { scope: 'all' | number | null; t
 
 function VolumeBarChart({
   data,
+  period,
   loading,
   showExerciseCount,
   onExpand,
 }: {
   data: VolumePeriod[];
+  period: Period;
   loading: boolean;
   showExerciseCount: boolean;
   onExpand: () => void;
@@ -245,13 +249,18 @@ function VolumeBarChart({
       </HoldToExpandChart>
 
       {selected && (
-        <ChartDetails title={selected.label} onClose={() => setSelected(null)} stats={[
-          { label: 'Total volume', value: `${volumeFormat.format(selected.volumeKg)} kg` },
-          { label: 'Total reps', value: selected.reps.toLocaleString() },
-          { label: 'Sets', value: selected.sets.toLocaleString() },
-          { label: 'Workouts', value: selected.workouts.toLocaleString() },
-          ...(showExerciseCount ? [{ label: 'Exercises', value: selected.exercises.toLocaleString() }] : []),
-        ]} />
+        <ChartDetails
+          title={selected.label}
+          onClose={() => setSelected(null)}
+          stats={[
+            { label: 'Total volume', value: `${volumeFormat.format(selected.volumeKg)} kg` },
+            { label: 'Total reps', value: selected.reps.toLocaleString() },
+            { label: 'Sets', value: selected.sets.toLocaleString() },
+            { label: 'Workouts', value: selected.workouts.toLocaleString() },
+            ...(showExerciseCount ? [{ label: 'Exercises', value: selected.exercises.toLocaleString() }] : []),
+          ]}
+          notes={formatChartDetailNotes(selected.notes, period, selected.workouts)}
+        />
       )}
     </>
   );

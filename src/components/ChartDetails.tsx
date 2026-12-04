@@ -1,25 +1,28 @@
 import type { ComponentProps } from 'react';
+import type { ChartDetailNote } from '../expanded-graph-math';
 import { useLongPress } from '../useLongPress';
+import './WorkoutNote.css';
 
 interface ChartDetailsProps {
   title: string;
   stats: { label: string; value: string | number; color?: string }[];
+  notes?: ChartDetailNote[];
   onClose: () => void;
 }
 
-export default function ChartDetails({ title, stats, onClose }: ChartDetailsProps) {
+export default function ChartDetails({ title, stats, notes, onClose }: ChartDetailsProps) {
   return (
     <div role="region" aria-label={`${title} details`} style={{
       position: 'fixed', bottom: 72, left: '50%', transform: 'translateX(-50%)',
-      maxWidth: 440, width: 'calc(100% - 24px)', zIndex: 300,
+      maxWidth: 440, width: 'calc(100% - 24px)', maxHeight: '60vh', zIndex: 300,
       padding: '12px 16px', borderRadius: 'var(--radius)', background: 'var(--surface)',
-      boxShadow: '0 -4px 20px var(--shadow)',
+      boxShadow: '0 -4px 20px var(--shadow)', display: 'flex', flexDirection: 'column',
     }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexShrink: 0 }}>
         <span style={{ fontFamily: 'var(--font-display)', fontSize: 16, fontWeight: 700 }}>{title}</span>
         <button aria-label="Close chart details" onClick={onClose} style={{ fontSize: 16, color: 'var(--muted)' }}>✕</button>
       </div>
-      <dl style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, fontSize: 13 }}>
+      <dl style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, fontSize: 13, flexShrink: 0 }}>
         {stats.map(({ label, value, color }) => (
           <div key={label} style={{ display: 'contents' }}>
             <dt style={{ color: 'var(--muted)' }}>{label}</dt>
@@ -27,6 +30,21 @@ export default function ChartDetails({ title, stats, onClose }: ChartDetailsProp
           </div>
         ))}
       </dl>
+      {notes && notes.length > 0 && (
+        <div className="chart-details-notes">
+          <div className="chart-details-notes-heading">
+            {notes.length === 1 ? 'Workout Note' : `Workout Notes (${notes.length})`}
+          </div>
+          <div className="chart-details-note-list">
+            {notes.map((entry, idx) => (
+              <div key={idx} className="chart-details-note-item">
+                {entry.label && <div className="chart-details-note-label">{entry.label}</div>}
+                <div className="chart-details-note-text">{entry.text}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

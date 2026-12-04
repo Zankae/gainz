@@ -5,6 +5,7 @@ import { useTrainingDay } from '../useTrainingDay';
 import ConfirmDialog from './ConfirmDialog';
 import HoldToEditButton, { HoldToEditArea } from './ExerciseButton';
 import WorkoutEditor from './WorkoutEditor';
+import './WorkoutNote.css';
 
 type ViewMode = 'list' | 'calendar';
 
@@ -29,7 +30,7 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
     const now = getTrainingDate();
     return { year: now.getUTCFullYear(), month: now.getUTCMonth() };
   });
-  const [selectedDay, setSelectedDay] = useState<WorkoutSummary[] | null>(null);
+  const [selectedDayKey, setSelectedDayKey] = useState<string | null>(null);
   // Template save prompt
   const [templatePrompt, setTemplatePrompt] = useState<WorkoutSummary | null>(null);
   const [templateName, setTemplateName] = useState('');
@@ -100,9 +101,10 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
     calendarDateKey(new Date(Date.UTC(calMonth.year, calMonth.month, day)));
 
   const handleDayClick = (day: number) => {
-    const key = getDayKey(day);
-    setSelectedDay(workoutsByDate.get(key) || []);
+    setSelectedDayKey(getDayKey(day));
   };
+
+  const selectedDay = selectedDayKey !== null ? (workoutsByDate.get(selectedDayKey) || []) : null;
 
   // --- Use as New Workout ---
   const stageWorkoutSummary = async (ws: WorkoutSummary) => {
@@ -230,19 +232,26 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    gap: 12,
                     textAlign: 'left',
                     color: 'var(--text)',
                   }}
                 >
-                  <div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ fontSize: 15, fontWeight: 600 }}>
                       {formatDate(ws.workout.startedAt)}
                     </div>
                     <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
                       {formatTime(ws.workout.startedAt)} · {ws.exercises.length} exercise{ws.exercises.length !== 1 ? 's' : ''} · {ws.setCount} set{ws.setCount !== 1 ? 's' : ''}
                     </div>
+                    {ws.workout.note && expandedId !== ws.workout.id && (
+                      <div className="workout-note-preview">
+                        <span className="workout-note-preview-dot" aria-hidden="true">•</span>
+                        {ws.workout.note}
+                      </div>
+                    )}
                   </div>
-                  <div style={{ color: 'var(--muted)', fontSize: 13 }}>
+                  <div style={{ color: 'var(--muted)', fontSize: 13, flexShrink: 0 }}>
                     {formatDuration(ws.workout.startedAt, ws.workout.endedAt)}
                   </div>
                 </HoldToEditButton>
@@ -253,6 +262,12 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                     onEdit={() => setEditingWorkoutId(ws.workout.id!)}
                     style={{ borderTop: '1px solid var(--border)', padding: '12px 16px' }}
                   >
+                    {ws.workout.note && (
+                      <div className="workout-note-display">
+                        <div className="workout-note-display-label">Workout Note</div>
+                        <div className="workout-note-display-text">{ws.workout.note}</div>
+                      </div>
+                    )}
                     {ws.exercises.map((ex, i) => (
                       <div key={i} style={{ marginBottom: i < ws.exercises.length - 1 ? 12 : 0 }}>
                         <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
@@ -399,7 +414,7 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                 justifyContent: 'center',
                 background: 'rgba(0,0,0,.4)',
               }}
-              onClick={() => setSelectedDay(null)}
+              onClick={() => setSelectedDayKey(null)}
             >
               <div
                 style={{
@@ -419,7 +434,7 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                       ? formatDate(selectedDay[0].workout.startedAt)
                       : 'No workouts'}
                   </h3>
-                  <button onClick={() => setSelectedDay(null)} style={{ fontSize: 22 }}>✕</button>
+                  <button onClick={() => setSelectedDayKey(null)} style={{ fontSize: 22 }}>✕</button>
                 </div>
 
                 {selectedDay.length === 0 ? (
@@ -427,11 +442,25 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                     No workouts on this day
                   </div>
                 ) : (
-                  selectedDay.map((ws) => (
-                    <div key={ws.workout.id} style={{ marginBottom: 12 }}>
+                  selectedDay.map((ws, idx) => (
+                    <HoldToEditArea
+                      key={ws.workout.id}
+                      onEdit={() => setEditingWorkoutId(ws.workout.id!)}
+                      style={{
+                        marginBottom: idx < selectedDay.length - 1 ? 16 : 12,
+                        paddingTop: idx > 0 ? 14 : 0,
+                        borderTop: idx > 0 ? '1px solid var(--border)' : 'none',
+                      }}
+                    >
                       <div style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 8 }}>
                         {formatTime(ws.workout.startedAt)} — {formatTime(ws.workout.endedAt)} · {formatDuration(ws.workout.startedAt, ws.workout.endedAt)}
                       </div>
+                      {ws.workout.note && (
+                        <div className="workout-note-display">
+                          <div className="workout-note-display-label">Workout Note</div>
+                          <div className="workout-note-display-text">{ws.workout.note}</div>
+                        </div>
+                      )}
                       {ws.exercises.map((ex, i) => (
                         <div key={i} style={{ marginBottom: 8 }}>
                           <div style={{ fontSize: 14, fontWeight: 600 }}>{ex.exercise.name}</div>
@@ -452,7 +481,7 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                         </div>
                       ))}
                       <button
-                        onClick={() => { setSelectedDay(null); useAsWorkout(ws); }}
+                        onClick={() => { setSelectedDayKey(null); useAsWorkout(ws); }}
                         style={{
                           width: '100%',
                           marginTop: 8,
@@ -481,7 +510,7 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
                       >
                         SAVE TEMPLATE
                       </button>
-                    </div>
+                    </HoldToEditArea>
                   ))
                 )}
               </div>

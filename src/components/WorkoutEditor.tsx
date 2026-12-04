@@ -52,11 +52,13 @@ export default function WorkoutEditor({
   const dateId = useId();
   const startId = useId();
   const endId = useId();
+  const noteId = useId();
 
   const [originalWorkout, setOriginalWorkout] = useState<Workout | null>(null);
   const [dateInput, setDateInput] = useState('');
   const [startInput, setStartInput] = useState('');
   const [endInput, setEndInput] = useState('');
+  const [noteInput, setNoteInput] = useState('');
   const [entries, setEntries] = useState<EditableExercise[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -76,6 +78,7 @@ export default function WorkoutEditor({
       setDateInput(toWorkoutDateInput(loaded.workout.startedAt));
       setStartInput(toWorkoutTimeInput(loaded.workout.startedAt));
       setEndInput(toWorkoutTimeInput(loaded.workout.endedAt));
+      setNoteInput(loaded.workout.note ?? '');
       setEntries(loaded.exercises.map(exercise => ({
         key: exercise.key,
         exerciseId: exercise.exerciseId,
@@ -166,7 +169,7 @@ export default function WorkoutEditor({
           return { weightKg, reps };
         }),
       }));
-      const saved = await saveEditedWorkout(workoutId, { startedAt, endedAt, exercises });
+      const saved = await saveEditedWorkout(workoutId, { startedAt, endedAt, note: noteInput, exercises });
       dialogRef.current?.close();
       onSaved(saved);
     } catch (cause) {
@@ -267,6 +270,16 @@ export default function WorkoutEditor({
                       required
                     />
                   </div>
+                </div>
+                <div className="workout-note-field">
+                  <label htmlFor={noteId}>Workout Note</label>
+                  <textarea
+                    id={noteId}
+                    rows={3}
+                    placeholder="How did the workout go?"
+                    value={noteInput}
+                    onChange={event => { setError(''); setNoteInput(event.target.value); }}
+                  />
                 </div>
               </div>
 
