@@ -7,12 +7,19 @@ html.expanded-graph-open #gainz-update-bar {
   display: none !important;
 }
 
-.expanded-graph-shell {
+.expanded-graph-backdrop {
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100dvh;
   z-index: 2000;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.expanded-graph-shell {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   background: var(--bg);
   color: var(--text);
   display: flex;
@@ -22,8 +29,9 @@ html.expanded-graph-open #gainz-update-bar {
     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
 }
 
-/* Fallback when the OS viewport remains portrait (e.g. unsupported Screen Orientation API):
-   rotate the view 90deg clockwise so the user gets locked landscape immediately. */
+/* Fallback when the OS viewport remains portrait: rotate the view 90deg clockwise
+   so the user gets locked landscape immediately without entering HTML5 Fullscreen.
+   Under 90deg CW rotation: top->right, right->bottom, bottom->left, left->top. */
 .expanded-graph-shell.is-rotated {
   inset: auto;
   top: 50%;
@@ -32,8 +40,8 @@ html.expanded-graph-open #gainz-update-bar {
   height: var(--expanded-rot-h, 100vw);
   transform: translate(-50%, -50%) rotate(90deg);
   transform-origin: center center;
-  padding: env(safe-area-inset-left, 0px) env(safe-area-inset-top, 0px)
-    env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px);
+  padding: env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px) env(safe-area-inset-top, 0px);
 }
 
 .expanded-graph-topbar {
@@ -340,6 +348,22 @@ html.expanded-graph-open #gainz-update-bar {
   }
 
   .expanded-graph-close-btn {
+    width: 30px;
+    height: 30px;
+  }
+}
+
+@media (max-width: 360px) {
+  .expanded-graph-shell.is-rotated .expanded-graph-topbar {
+    min-height: 38px;
+    padding: 4px 8px 4px 10px;
+  }
+
+  .expanded-graph-shell.is-rotated .expanded-graph-title {
+    font-size: 16px;
+  }
+
+  .expanded-graph-shell.is-rotated .expanded-graph-close-btn {
     width: 30px;
     height: 30px;
   }

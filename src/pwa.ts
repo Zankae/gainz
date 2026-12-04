@@ -36,5 +36,18 @@ export function initPwa(onNeedRefresh: (u: PwaUpdate) => void): void {
       // First install finished; the app now works offline. No prompt — this is
       // not an update, and announcing it on first run would be noise.
     },
+    onRegisteredSW(_swUrl, registration) {
+      if (!registration || typeof document === 'undefined' || typeof window === 'undefined') return;
+      const checkForUpdate = () => {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+        registration.update().catch(() => {
+          // Offline or transient network error — keep using the cached PWA silently.
+        });
+      };
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') checkForUpdate();
+      });
+      window.addEventListener('online', checkForUpdate);
+    },
   });
 }

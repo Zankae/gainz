@@ -12,7 +12,6 @@ type LockStatus = 'idle' | 'locking' | 'locked' | 'unsupported';
 
 let activeSessionId = 0;
 let lockStatus: LockStatus = 'idle';
-let enteredFullscreen = false;
 
 function getOrientation(): LockableScreenOrientation | undefined {
   if (typeof screen === 'undefined') return undefined;
@@ -39,7 +38,7 @@ function shouldAttemptHardwareLock(): boolean {
   return isCoarse || isPortrait;
 }
 
-async function tryHardwareLandscapeLock(sessionId: number): Promise<void> {
+async function tryHardwareLandscapeLock(sessionId: number, isRetry = false): Promise<void> {
   if (sessionId !== activeSessionId) return;
   if (lockStatus === 'locked' || lockStatus === 'locking' || lockStatus === 'unsupported') return;
   if (!shouldAttemptHardwareLock()) return;
@@ -52,28 +51,11 @@ async function tryHardwareLandscapeLock(sessionId: number): Promise<void> {
 
   lockStatus = 'locking';
 
-  // On Android Chrome (browser tabs and many installed WebAPKs), screen.orientation.lock()
-  // requires the document to be in fullscreen first. Request fullscreen inside the active
-  // user gesture window, then lock orientation to landscape.
-  const docEl = document.documentElement;
-  if (!document.fullscreenElement && typeof docEl.requestFullscreen === 'function') {
-    try {
-      await docEl.requestFullscreen({ navigationUI: 'hide' });
-      if (sessionId !== activeSessionId) {
-        if (document.fullscreenElement) {
-          document.exitFullscreen().catch(() => {});
-        }
-        return;
-      }
-      enteredFullscreen = true;
-    } catch {
-      // Fall through: standalone PWAs or some Android browsers allow orientation.lock()
-      // directly without fullscreen.
-    }
-  }
-
-  if (sessionId !== activeSessionId) return;
-
+  // Intentionally do NOT call requestFullscreen(): entering HTML5 Fullscreen on Android Chrome
+  // triggers a mandatory OS/browser exit-instructions banner at the bottom of the screen that
+  // obscures the graph timeline and cannot be suppressed by a web app. Instead, try
+  // screen.orientation.lock('landscape') directly (which works without fullscreen where allowed),
+  // and otherwise rely seamlessly on the 90deg CSS landscape rotation fallback.
   try {
     await orientation.lock('landscape');
     if (sessionId !== activeSessionId) {
@@ -84,16 +66,11 @@ async function tryHardwareLandscapeLock(sessionId: number): Promise<void> {
   } catch (err) {
     if (sessionId !== activeSessionId) return;
     const name = err instanceof Error ? err.name : '';
-    if (name === 'NotSupportedError') {
+    if (name === 'NotSupportedError' || isRetry) {
       lockStatus = 'unsupported';
-      // Release fullscreen if we only entered it to rotate and this device cannot lock orientation.
-      if (enteredFullscreen && document.fullscreenElement) {
-        enteredFullscreen = false;
-        document.exitFullscreen().catch(() => {});
-      }
     } else {
-      // E.g. SecurityError / NotAllowedError when triggered from a touch long-press timeout
-      // before pointerup/touchend grants transient user activation. Allow retry on release.
+      // Allow one retry on finger lift (pointerup/touchend) in case orientation.lock()
+      // needed transient user activation after the 500ms touch hold timer.
       lockStatus = 'idle';
     }
   }
@@ -101,44 +78,40 @@ async function tryHardwareLandscapeLock(sessionId: number): Promise<void> {
 
 /**
  * Call synchronously inside the gesture callback that opens the expanded graph so
- * browsers with active user activation enter fullscreen + landscape immediately.
+ * browsers that support direct orientation locking rotate to landscape immediately
+ * without triggering Chrome's fullscreen exit banner.
  */
 export function startLandscapeLockSession(): number {
   activeSessionId += 1;
   lockStatus = 'idle';
-  enteredFullscreen = false;
   const sessionId = activeSessionId;
   void tryHardwareLandscapeLock(sessionId);
   return sessionId;
 }
 
 /**
- * Release the landscape orientation lock and exit fullscreen if we entered it,
- * returning Android PWAs smoothly back to portrait mode.
+ * Release any active landscape orientation lock, returning Android PWAs smoothly
+ * back to their default portrait mode.
  */
 export function releaseLandscapeLockSession(): void {
+  const shouldUnlock = lockStatus === 'locked' || lockStatus === 'locking';
   activeSessionId += 1;
   lockStatus = 'idle';
+  if (!shouldUnlock) return;
   const orientation = getOrientation();
   try {
     orientation?.unlock?.();
   } catch {
     // Ignore on platforms where unlock() throws when unlocked or unsupported.
   }
-  if (enteredFullscreen && typeof document !== 'undefined' && document.fullscreenElement) {
-    enteredFullscreen = false;
-    document.exitFullscreen().catch(() => {});
-  } else {
-    enteredFullscreen = false;
-  }
 }
 
 /**
- * Keeps the expanded graph locked to landscape while mounted:
- *  - Retries hardware fullscreen + screen.orientation.lock('landscape') on finger lift
- *    (pointerup/touchend) if the 500ms touch hold didn't yet carry transient activation.
- *  - Tracks viewport dimensions live so a CSS 90deg rotation fallback seamlessly keeps
- *    the page in landscape whenever the OS viewport is still portrait.
+ * Keeps the expanded graph locked to landscape while mounted without entering
+ * HTML5 Fullscreen mode:
+ *  - Attempts direct screen.orientation.lock('landscape') (with one finger-lift retry).
+ *  - Tracks viewport dimensions live so the 90deg CSS rotation fallback seamlessly keeps
+ *    the view in locked landscape whenever the OS viewport remains portrait.
  */
 export function useLandscapeLock(sessionId: number) {
   const [viewport, setViewport] = useState(readViewportSize);
@@ -151,23 +124,26 @@ export function useLandscapeLock(sessionId: number) {
     window.addEventListener('orientationchange', syncSize);
     const orientation = getOrientation();
     orientation?.addEventListener?.('change', syncSize);
+    const vv = window.visualViewport;
+    vv?.addEventListener?.('resize', syncSize);
 
     // On Android Chrome, touchstart/touch pointerdown does NOT trigger transient user
-    // activation — pointerup/touchend does. Retry the hardware landscape lock on finger
-    // lift if the initial attempt at 500ms couldn't enter fullscreen yet.
-    let retryAttempts = 0;
+    // activation — pointerup/touchend does. Retry direct orientation.lock() once on
+    // finger lift if the initial attempt at 500ms failed with a non-NotSupportedError.
+    let retried = false;
     const retryOnUserActivation = (event: Event) => {
       if (sessionId !== activeSessionId) return;
       if (event.target instanceof Element && event.target.closest('[data-expanded-graph-close]')) {
         return;
       }
-      if (lockStatus === 'locked' || lockStatus === 'unsupported' || retryAttempts >= 2) {
+      if (lockStatus === 'locked' || lockStatus === 'unsupported' || retried) {
         cleanupRetry();
         return;
       }
       if (lockStatus === 'locking') return;
-      retryAttempts += 1;
-      void tryHardwareLandscapeLock(sessionId);
+      retried = true;
+      cleanupRetry();
+      void tryHardwareLandscapeLock(sessionId, true);
     };
 
     const cleanupRetry = () => {
@@ -183,6 +159,7 @@ export function useLandscapeLock(sessionId: number) {
       window.removeEventListener('resize', syncSize);
       window.removeEventListener('orientationchange', syncSize);
       orientation?.removeEventListener?.('change', syncSize);
+      vv?.removeEventListener?.('resize', syncSize);
     };
   }, [sessionId]);
 
