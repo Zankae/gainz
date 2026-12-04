@@ -1238,13 +1238,14 @@ export default function ExpandedGraphView({
   const thumbLeftRatio = count > 0 ? vp.start / count : 0;
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${heading.title} expanded landscape graph`}
-      className={`expanded-graph-shell${isCssRotated ? ' is-rotated' : ''}`}
-      style={rotatedStyle}
-    >
+    <div className="expanded-graph-backdrop">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${heading.title} expanded landscape graph`}
+        className={`expanded-graph-shell${isCssRotated ? ' is-rotated' : ''}`}
+        style={rotatedStyle}
+      >
       {/* Compact top bar with controls and top-right X close button */}
       <header className="expanded-graph-topbar">
         <div className="expanded-graph-heading">
@@ -1485,6 +1486,7 @@ export default function ExpandedGraphView({
             </svg>
           )}
         </div>
+      </div>
       </div>
     </div>
   );
