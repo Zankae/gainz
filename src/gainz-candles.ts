@@ -30,6 +30,13 @@ export const MAX_CANDLES: Record<Period, number> = {
   Year: 50,
 };
 
+/** One workout note anchored to its workout start time. */
+export interface WorkoutNoteEntry {
+  /** epoch ms — the workout's startedAt */
+  at: number;
+  note: string;
+}
+
 /** One workout's contribution to the series, for one exercise. */
 export interface Session {
   /** epoch ms — the workout's startedAt */
@@ -38,6 +45,8 @@ export interface Session {
   repsAtTopWeight: number;
   sets: number;
   volumeKg: number;
+  /** optional workout note when one was written */
+  note?: string;
 }
 
 export interface Candle {
@@ -59,6 +68,8 @@ export interface Candle {
   /** heaviest set in the period, and the reps done at it */
   topWeightKg: number;
   repsAtTopWeight: number;
+  /** chronological workout notes recorded inside this period, omitted when empty */
+  notes?: WorkoutNoteEntry[];
 }
 
 /* ---------- period bucketing ---------- */
@@ -140,6 +151,7 @@ export function buildCandles(
     key: string; label: string; full: string;
     vals: number[]; volumeKg: number; sets: number;
     sessions: number; topWeightKg: number; repsAtTopWeight: number;
+    notes: WorkoutNoteEntry[];
   }
 
   const map = new Map<string, Bucket>();
@@ -152,7 +164,7 @@ export function buildCandles(
     if (!b) {
       b = { key, label: LABEL[period](d), full: FULL[period](d),
             vals: [], volumeKg: 0, sets: 0, sessions: 0,
-            topWeightKg: -Infinity, repsAtTopWeight: 0 };
+            topWeightKg: -Infinity, repsAtTopWeight: 0, notes: [] };
       map.set(key, b);
       order.push(b);   // insertion order === chronological, because sessions are sorted
     }
@@ -163,6 +175,10 @@ export function buildCandles(
     if (s.topWeightKg > b.topWeightKg) {
       b.topWeightKg = s.topWeightKg;
       b.repsAtTopWeight = s.repsAtTopWeight;
+    }
+    const trimmedNote = s.note?.trim();
+    if (trimmedNote) {
+      b.notes.push({ at: s.at, note: trimmedNote });
     }
   }
 
@@ -181,6 +197,7 @@ export function buildCandles(
       volumeKg: b.volumeKg, sets: b.sets, sessions: b.sessions,
       topWeightKg: Number.isFinite(b.topWeightKg) ? b.topWeightKg : 0,
       repsAtTopWeight: b.repsAtTopWeight,
+      ...(b.notes.length > 0 ? { notes: b.notes } : {}),
     };
   });
 }
@@ -197,6 +214,8 @@ export interface SetRow {
   workoutId: number;
   /** real workout start; supplied by chartRowsForExercise() */
   workoutStartedAt?: number;
+  /** optional workout note; supplied by chartRowsForExercise() */
+  workoutNote?: string;
   performedAt: number;
   weightKg: number;
   reps: number;
@@ -225,11 +244,16 @@ export function sessionsFromSets(rows: SetRow[]): Session[] {
     let topWeightKg = -Infinity;
     let repsAtTopWeight = 0;
     let volumeKg = 0;
+    let note: string | undefined;
     for (const r of setRows) {
       volumeKg += r.weightKg * r.reps;
       if (r.weightKg > topWeightKg) {   // strict >: the FIRST set at the top weight wins
         topWeightKg = r.weightKg;
         repsAtTopWeight = r.reps;
+      }
+      if (note === undefined && typeof r.workoutNote === 'string') {
+        const trimmed = r.workoutNote.trim();
+        if (trimmed) note = trimmed;
       }
     }
     out.push({
@@ -238,6 +262,7 @@ export function sessionsFromSets(rows: SetRow[]): Session[] {
       repsAtTopWeight,
       sets: setRows.length,
       volumeKg,
+      ...(note !== undefined ? { note } : {}),
     });
   }
   out.sort((a, b) => a.at - b.at);

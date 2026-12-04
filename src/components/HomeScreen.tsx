@@ -7,6 +7,7 @@ import { useExpandedGraph } from '../expanded-graph-context';
 import { HoldToExpandChart } from './ChartDetails';
 import HoldToEditButton from './ExerciseButton';
 import TemplateEditor from './TemplateEditor';
+import './WorkoutNote.css';
 import {
   db, getActiveWorkout, getDraftWorkout, clearDraftWorkout, startWorkout, saveDraftWorkout, personalBests,
   type Workout, type BodyweightEntry, type Exercise, type Template,
@@ -208,6 +209,12 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
         {recentWorkout && (
           <div style={{ fontSize: 13, color: 'var(--muted)' }}>
             Last workout: {lastWorkoutDay} {lastWorkoutDate}
+          </div>
+        )}
+        {recentWorkout?.note && (
+          <div className="workout-note-preview" title={recentWorkout.note}>
+            <span className="workout-note-preview-dot" aria-hidden="true">•</span>
+            {recentWorkout.note}
           </div>
         )}
       </div>

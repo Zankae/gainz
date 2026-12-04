@@ -7,6 +7,7 @@ import {
 } from '../gainz-candles';
 import { useTheme } from '../theme';
 import { useExpandedGraph } from '../expanded-graph-context';
+import { formatChartDetailNotes } from '../expanded-graph-math';
 import ChartDetails, { ChartPointButton, HoldToExpandChart } from './ChartDetails';
 
 interface CandlestickChartProps { exercise: Exercise; }
@@ -222,14 +223,19 @@ export default function CandlestickChart({ exercise }: CandlestickChartProps) {
       </HoldToExpandChart>
 
       {selectedCandle && (
-        <ChartDetails title={selectedCandle.full} onClose={() => setSelectedCandle(null)} stats={[
-          { label: 'Open', value: selectedCandle.o.toFixed(decimals) },
-          { label: 'High', value: selectedCandle.h.toFixed(decimals), color: 'var(--gain)' },
-          { label: 'Low', value: selectedCandle.l.toFixed(decimals), color: 'var(--loss)' },
-          { label: 'Close', value: selectedCandle.c.toFixed(decimals) },
-          { label: 'Volume', value: `${Math.round(selectedCandle.volumeKg)} kg` },
-          { label: 'Sets', value: selectedCandle.sets },
-        ]} />
+        <ChartDetails
+          title={selectedCandle.full}
+          onClose={() => setSelectedCandle(null)}
+          stats={[
+            { label: 'Open', value: selectedCandle.o.toFixed(decimals) },
+            { label: 'High', value: selectedCandle.h.toFixed(decimals), color: 'var(--gain)' },
+            { label: 'Low', value: selectedCandle.l.toFixed(decimals), color: 'var(--loss)' },
+            { label: 'Close', value: selectedCandle.c.toFixed(decimals) },
+            { label: 'Volume', value: `${Math.round(selectedCandle.volumeKg)} kg` },
+            { label: 'Sets', value: selectedCandle.sets },
+          ]}
+          notes={formatChartDetailNotes(selectedCandle.notes, period, selectedCandle.sessions)}
+        />
       )}
     </div>
   );

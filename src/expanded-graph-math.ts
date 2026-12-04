@@ -4,15 +4,17 @@ import {
   type CandleMetric,
   type Period,
   type Session,
+  type WorkoutNoteEntry,
 } from './gainz-candles';
 import {
+  normalizeWorkoutNote,
   type BodyweightEntry,
   type ChartSetRow,
   type Exercise,
   type Workout,
 } from './gainz-db';
 import type { VolumePeriod } from './gainz-volume';
-import { calendarDateKey, formatWorkoutTime, getTrainingDate } from './training-day';
+import { calendarDateKey, formatWorkoutTime, getTrainingDate, getTrainingDayKey } from './training-day';
 
 export type ExpandedGraphRequest =
   | {
@@ -53,10 +55,16 @@ export interface ChartDetailStat {
   color?: string;
 }
 
+export interface ChartDetailNote {
+  label?: string;
+  text: string;
+}
+
 export interface ChartDetailData {
   title: string;
   subtitle?: string;
   stats: ChartDetailStat[];
+  notes?: ChartDetailNote[];
 }
 
 export interface TimelineTickLabel {
@@ -72,6 +80,7 @@ export interface MonthlyDayDatum {
   isToday: boolean;
   totalMinutes: number;
   startTimes: string[];
+  notes?: WorkoutNoteEntry[];
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
@@ -422,6 +431,43 @@ function formatSigned(delta: number, decimals: number, unit: string): string {
   return `${sign}${delta.toFixed(decimals)}${unit ? ` ${unit}` : ''}`;
 }
 
+export function formatChartDetailNotes(
+  notes: WorkoutNoteEntry[] | undefined,
+  period: Period,
+  totalWorkoutsInBucket = notes?.length ?? 0,
+): ChartDetailNote[] | undefined {
+  if (!notes || notes.length === 0) return undefined;
+  const sorted = notes.slice().sort((a, b) => a.at - b.at);
+
+  if (period === 'Day') {
+    if (totalWorkoutsInBucket <= 1 && sorted.length === 1) {
+      return [{ text: sorted[0].note }];
+    }
+    return sorted.map(entry => ({
+      label: formatWorkoutTime(entry.at),
+      text: entry.note,
+    }));
+  }
+
+  const dayCounts = new Map<string, number>();
+  for (const entry of sorted) {
+    const dayKey = getTrainingDayKey(entry.at);
+    dayCounts.set(dayKey, (dayCounts.get(dayKey) ?? 0) + 1);
+  }
+
+  return sorted.map(entry => {
+    const d = getTrainingDate(entry.at);
+    const dayKey = calendarDateKey(d);
+    const dateLabel = period === 'Week'
+      ? `${DAYS_SHORT[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
+      : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+    const label = (dayCounts.get(dayKey) ?? 0) > 1
+      ? `${dateLabel} · ${formatWorkoutTime(entry.at)}`
+      : dateLabel;
+    return { label, text: entry.note };
+  });
+}
+
 export function buildCandleDetail(candle: Candle, metric: CandleMetric, period: Period): ChartDetailData {
   const decimals = metric === 'weight' ? 2 : 0;
   const unit = metric === 'weight' ? 'kg' : 'reps';
@@ -446,10 +492,12 @@ export function buildCandleDetail(candle: Candle, metric: CandleMetric, period: 
   if (period !== 'Day' || candle.sessions > 1) {
     stats.push({ label: 'Sessions', value: candle.sessions.toLocaleString() });
   }
+  const notes = formatChartDetailNotes(candle.notes, period, candle.sessions);
   return {
     title: candle.full,
     subtitle: formatPeriodSubtitle(candle.key, period),
     stats,
+    ...(notes ? { notes } : {}),
   };
 }
 
@@ -484,10 +532,12 @@ export function buildVolumeDetail(
   if (item.sets > 0) {
     stats.push({ label: 'Avg / set', value: `${(item.volumeKg / item.sets).toFixed(1)} kg` });
   }
+  const notes = formatChartDetailNotes(item.notes, period, item.workouts);
   return {
     title: item.label,
     subtitle: formatPeriodSubtitle(item.key, period),
     stats,
+    ...(notes ? { notes } : {}),
   };
 }
 
@@ -554,6 +604,11 @@ export function buildMonthlyDaySeries(todayKey: string, workouts: Workout[]): Mo
       if (!w.endedAt || w.endedAt <= w.startedAt) return sum;
       return sum + Math.round((w.endedAt - w.startedAt) / 60000);
     }, 0);
+    const notes: WorkoutNoteEntry[] = [];
+    for (const w of list) {
+      const normalized = normalizeWorkoutNote(w.note);
+      if (normalized) notes.push({ at: w.startedAt, note: normalized });
+    }
     out.push({
       key: calendarDateKey(date),
       day,
@@ -562,6 +617,7 @@ export function buildMonthlyDaySeries(todayKey: string, workouts: Workout[]): Mo
       isToday: day === todayDay,
       totalMinutes,
       startTimes: list.map(w => formatWorkoutTime(w.startedAt)),
+      ...(notes.length > 0 ? { notes } : {}),
     });
   }
   return out;
@@ -582,5 +638,6 @@ export function buildMonthlyDayDetail(day: MonthlyDayDatum, monthTotalWorkouts: 
     stats.push({ label: 'Started', value: day.startTimes.join(', ') });
   }
   stats.push({ label: 'Month total', value: monthTotalWorkouts });
-  return { title, subtitle, stats };
+  const notes = formatChartDetailNotes(day.notes, 'Day', day.count);
+  return { title, subtitle, stats, ...(notes ? { notes } : {}) };
 }

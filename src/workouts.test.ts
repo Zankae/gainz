@@ -7,15 +7,18 @@ import {
   deleteExercise,
   exportBackup,
   finishWorkout,
+  getDraftWorkout,
   lastPerformance,
+  normalizeWorkoutNote,
   personalBests,
   repairOrderIndices,
   restoreBackup,
   saveDraftWorkout,
   seedIfEmpty,
   startWorkout,
+  updateActiveWorkoutNote,
 } from './gainz-db';
-import { sessionsFromSets } from './gainz-candles';
+import { buildCandles, sessionsFromSets } from './gainz-candles';
 import { buildVolumePeriods } from './gainz-volume';
 import {
   countWorkoutSets,
@@ -389,5 +392,173 @@ describe('active workout set counter', () => {
     expect(formatActiveWorkoutSets({ totalSets: 12, completedSets: 0 })).toBe('0 / 12 sets');
     expect(formatActiveWorkoutSets({ totalSets: 12, completedSets: 9 })).toBe('9 / 12 sets');
     expect(formatActiveWorkoutSets({ totalSets: 12, completedSets: 12 })).toBe('12 sets');
+  });
+});
+
+describe('workout notes lifecycle, editing, backup, and chart feeds', () => {
+  it('carries draft notes into active workouts, auto-saves live edits, and trims/commits on finish', async () => {
+    await seedIfEmpty();
+    const [ex1, ex2] = await db.exercises.limit(2).toArray();
+
+    expect(normalizeWorkoutNote('  Great session  ')).toBe('Great session');
+    expect(normalizeWorkoutNote('   \n\t  ')).toBeUndefined();
+    expect(normalizeWorkoutNote(null)).toBeUndefined();
+
+    // Draft note persists before starting
+    await saveDraftWorkout({
+      exercises: [{ exerciseId: ex1.id!, sets: [{ weightKg: 60, reps: 8 }, { weightKg: 65, reps: 6 }] }],
+      note: 'Warmup felt strong ',
+    });
+    expect((await getDraftWorkout())?.note).toBe('Warmup felt strong ');
+
+    // Starting transfers the draft note to the active workout
+    const workoutId = await startWorkout();
+    expect(await getDraftWorkout()).toBeUndefined();
+    expect((await db.workouts.get(workoutId))?.note).toBe('Warmup felt strong ');
+
+    // Live edits while active update DB immediately; clearing removes the note property
+    await updateActiveWorkoutNote(workoutId, '   ');
+    expect('note' in ((await db.workouts.get(workoutId)) ?? {})).toBe(false);
+
+    await updateActiveWorkoutNote(workoutId, '  Shoulder felt solid\nReady for +2.5kg next time  ');
+    expect((await db.workouts.get(workoutId))?.note).toBe('  Shoulder felt solid\nReady for +2.5kg next time  ');
+
+    // Finishing trims and commits the note (preserving internal newlines)
+    await finishWorkout(workoutId);
+    const finished = await db.workouts.get(workoutId);
+    expect(finished?.note).toBe('Shoulder felt solid\nReady for +2.5kg next time');
+
+    // updateActiveWorkoutNote must never modify an already finished workout
+    await updateActiveWorkoutNote(workoutId, 'Should be ignored');
+    expect((await db.workouts.get(workoutId))?.note).toBe('Shoulder felt solid\nReady for +2.5kg next time');
+
+    // Explicit noteOverride on finishWorkout atomically overrides/clears active note
+    await saveDraftWorkout({
+      exercises: [{ exerciseId: ex2.id!, sets: [{ weightKg: 40, reps: 10 }] }],
+      note: 'Temporary active note',
+    });
+    const clearedId = await startWorkout();
+    await finishWorkout(clearedId, '   ');
+    const clearedWorkout = await db.workouts.get(clearedId);
+    expect('note' in (clearedWorkout ?? {})).toBe(false);
+  });
+
+  it('allows adding, editing, preserving, and clearing notes on finished workouts via saveEditedWorkout and preserves them in backups', async () => {
+    await seedIfEmpty();
+    const [ex1] = await db.exercises.limit(1).toArray();
+
+    await saveDraftWorkout({
+      exercises: [{ exerciseId: ex1.id!, sets: [{ weightKg: 70, reps: 8 }] }],
+    });
+    const workoutId = await startWorkout();
+    await finishWorkout(workoutId);
+    const initial = (await db.workouts.get(workoutId))!;
+    expect('note' in initial).toBe(false);
+
+    // Add a note afterwards in History edit
+    const added = await saveEditedWorkout(workoutId, {
+      startedAt: initial.startedAt,
+      endedAt: initial.endedAt,
+      note: '  Felt sluggish at first, strong finish  ',
+      exercises: [{ exerciseId: ex1.id!, sets: [{ weightKg: 70, reps: 8 }] }],
+    });
+    expect(added.note).toBe('Felt sluggish at first, strong finish');
+    expect((await loadWorkoutForEdit(workoutId)).workout.note).toBe('Felt sluggish at first, strong finish');
+
+    // Omitting `note` preserves the existing note
+    const preserved = await saveEditedWorkout(workoutId, {
+      startedAt: initial.startedAt,
+      endedAt: initial.endedAt,
+      exercises: [{ exerciseId: ex1.id!, sets: [{ weightKg: 72.5, reps: 8 }] }],
+    });
+    expect(preserved.note).toBe('Felt sluggish at first, strong finish');
+
+    // Backup export & restore preserves notes verbatim and normalizes legacy/empty notes
+    const backup = await exportBackup();
+    expect(backup.workouts.find(w => w.id === workoutId)?.note).toBe('Felt sluggish at first, strong finish');
+    await restoreBackup({
+      ...backup,
+      workouts: [
+        ...backup.workouts,
+        { id: 999, startedAt: initial.startedAt - 86_400_000, endedAt: initial.startedAt - 82_800_000, note: '   ' },
+      ],
+    });
+    expect((await db.workouts.get(workoutId))?.note).toBe('Felt sluggish at first, strong finish');
+    expect('note' in ((await db.workouts.get(999)) ?? {})).toBe(false);
+
+    // Clearing the note removes the property completely
+    const cleared = await saveEditedWorkout(workoutId, {
+      startedAt: initial.startedAt,
+      endedAt: initial.endedAt,
+      note: '   ',
+      exercises: [{ exerciseId: ex1.id!, sets: [{ weightKg: 72.5, reps: 8 }] }],
+    });
+    expect('note' in cleared).toBe(false);
+    expect('note' in ((await db.workouts.get(workoutId)) ?? {})).toBe(false);
+  });
+
+  it('propagates workout notes once per workout into chart rows, candles, and volume periods', async () => {
+    await seedIfEmpty();
+    const [ex1, ex2] = await db.exercises.limit(2).toArray();
+
+    // Workout 1 (with note, multiple exercises & sets)
+    await saveDraftWorkout({
+      exercises: [
+        { exerciseId: ex1.id!, sets: [{ weightKg: 80, reps: 8 }, { weightKg: 85, reps: 6 }] },
+        { exerciseId: ex2.id!, sets: [{ weightKg: 40, reps: 12 }, { weightKg: 40, reps: 10 }] },
+      ],
+    });
+    const w1 = await startWorkout();
+    await finishWorkout(w1, 'Heavy push day PR');
+    const t1 = Date.parse('2026-11-09T17:00:00+01:00');
+    await db.workouts.update(w1, { startedAt: t1, endedAt: t1 + 3_600_000 });
+
+    // Workout 2 (same week, no note)
+    await saveDraftWorkout({
+      exercises: [{ exerciseId: ex1.id!, sets: [{ weightKg: 82.5, reps: 8 }] }],
+    });
+    const w2 = await startWorkout();
+    await finishWorkout(w2);
+    const t2 = Date.parse('2026-11-11T17:00:00+01:00');
+    await db.workouts.update(w2, { startedAt: t2, endedAt: t2 + 3_600_000 });
+
+    // Workout 3 (same week, with note, earlier timestamp than DB insert order to test chronological sort)
+    await saveDraftWorkout({
+      exercises: [{ exerciseId: ex1.id!, sets: [{ weightKg: 75, reps: 10 }] }],
+    });
+    const w3 = await startWorkout();
+    await finishWorkout(w3, 'Lighter technique session');
+    const t3 = Date.parse('2026-11-13T17:00:00+01:00');
+    await db.workouts.update(w3, { startedAt: t3, endedAt: t3 + 3_600_000 });
+
+    // Strength candles: one note per noted workout, deduplicated across sets
+    const ex1Rows = await chartRowsForExercise(ex1.id!);
+    const sessions = sessionsFromSets(ex1Rows);
+    expect(sessions.map(s => s.note)).toEqual([
+      'Heavy push day PR',
+      undefined,
+      'Lighter technique session',
+    ]);
+
+    const dayCandles = buildCandles(sessions, 'Day', 'weight');
+    expect(dayCandles[0].notes).toEqual([{ at: t1, note: 'Heavy push day PR' }]);
+    expect(dayCandles[1].notes).toBeUndefined();
+    expect(dayCandles[2].notes).toEqual([{ at: t3, note: 'Lighter technique session' }]);
+
+    const [weekCandle] = buildCandles(sessions, 'Week', 'weight');
+    expect(weekCandle.notes).toEqual([
+      { at: t1, note: 'Heavy push day PR' },
+      { at: t3, note: 'Lighter technique session' },
+    ]);
+
+    // Total volume: one note per noted workout across multiple exercises & sets, sorted chronologically
+    const allRows = await chartRowsForAllExercises();
+    const reversedRows = [...allRows].reverse();
+    const [weekVolume] = buildVolumePeriods(reversedRows, 'Week');
+    expect(weekVolume.workouts).toBe(3);
+    expect(weekVolume.notes).toEqual([
+      { at: t1, note: 'Heavy push day PR' },
+      { at: t3, note: 'Lighter technique session' },
+    ]);
   });
 });

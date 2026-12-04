@@ -53,6 +53,8 @@ export interface Workout {
   startedAt: number;
   /** 0 while the workout is running. Never null. */
   endedAt: number;
+  /** Optional short note about how the workout went. Omitted when empty. */
+  note?: string;
 }
 
 export interface WorkoutExercise {
@@ -105,6 +107,8 @@ export interface DraftExercise {
 /** A not-yet-started workout. Loading a template/history row writes this only. */
 export interface DraftWorkout {
   exercises: DraftExercise[];
+  /** Optional short note written before pressing Start. */
+  note?: string;
   updatedAt: number;
 }
 
@@ -415,6 +419,13 @@ export function setVolumeKg(weightKg: number, reps: number): number {
   return weightKg * reps;
 }
 
+/** Normalize a workout note by trimming outer whitespace; returns undefined when empty. */
+export function normalizeWorkoutNote(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
 /* ---------- staged workout ---------- */
 
 const DRAFT_KEY = 'draftWorkout';
@@ -436,6 +447,7 @@ export async function saveDraftWorkout(
         reps: normalizeReps(set.reps),
       })),
     })),
+    ...(typeof draft.note === 'string' && draft.note.trim().length > 0 ? { note: draft.note } : {}),
     updatedAt: Date.now(),
   };
   await db.settings.put({ key: DRAFT_KEY, value });
@@ -449,6 +461,21 @@ export async function clearDraftWorkout(): Promise<void> {
 
 export async function getActiveWorkout(): Promise<Workout | undefined> {
   return db.workouts.where('endedAt').equals(0).first();
+}
+
+/** Persist the note for an active (unfinished) workout without touching finished history. */
+export async function updateActiveWorkoutNote(workoutId: number, note: string): Promise<void> {
+  await db.transaction('rw', db.workouts, async () => {
+    const workout = await db.workouts.get(workoutId);
+    if (!workout || workout.endedAt !== 0) return;
+    const updated: Workout = { ...workout };
+    if (note.trim().length > 0) {
+      updated.note = note;
+    } else {
+      delete updated.note;
+    }
+    await db.workouts.put(updated);
+  });
 }
 
 /** Add an exercise (and its initial placeholder set) to an active workout. */
@@ -579,9 +606,13 @@ export async function startWorkout(draftOverride?: DraftWorkout): Promise<number
       const existing = await db.workouts.where('endedAt').equals(0).first();
       if (existing?.id) return existing.id;
 
-      const startedAt = Date.now();
-      const workoutId = await db.workouts.add({ startedAt, endedAt: 0 });
       const draft = draftOverride ?? await getDraftWorkout();
+      const startedAt = Date.now();
+      const newWorkout: Workout = { startedAt, endedAt: 0 };
+      if (typeof draft?.note === 'string' && draft.note.trim().length > 0) {
+        newWorkout.note = draft.note;
+      }
+      const workoutId = await db.workouts.add(newWorkout);
       let sequence = 0;
 
       if (draft) {
@@ -617,7 +648,7 @@ export async function startWorkout(draftOverride?: DraftWorkout): Promise<number
  * is treated as performed; zero-rep placeholder rows are discarded. An empty
  * workout is kept active so the user can add a real set or explicitly abandon it.
  */
-export async function finishWorkout(workoutId: number): Promise<void> {
+export async function finishWorkout(workoutId: number, noteOverride?: string): Promise<void> {
   await db.transaction('rw', db.workouts, db.workoutExercises, db.sets, async () => {
     const workout = await db.workouts.get(workoutId);
     if (!workout) throw new Error('Workout not found');
@@ -648,7 +679,16 @@ export async function finishWorkout(workoutId: number): Promise<void> {
     }
 
     const endedAt = Math.max(Date.now(), workout.startedAt + 1);
-    await db.workouts.update(workoutId, { endedAt });
+    const normalizedNote = normalizeWorkoutNote(
+      noteOverride !== undefined ? noteOverride : workout.note,
+    );
+    const finished: Workout = { ...workout, endedAt };
+    if (normalizedNote !== undefined) {
+      finished.note = normalizedNote;
+    } else {
+      delete finished.note;
+    }
+    await db.workouts.put(finished);
   });
 }
 
@@ -672,7 +712,10 @@ export async function setsForExercise(exerciseId: number): Promise<SetEntry[]> {
     .toArray();
 }
 
-export type ChartSetRow = SetEntry & { workoutStartedAt: number };
+export type ChartSetRow = SetEntry & {
+  workoutStartedAt: number;
+  workoutNote?: string;
+};
 
 /**
  * Use this for sessionsFromSets(). Candles are bucketed by the workout's real
@@ -692,14 +735,20 @@ async function chartRows(exerciseId?: number): Promise<ChartSetRow[]> {
     const rows = sets.filter(row => row.reps > 0);
     const ids = [...new Set(rows.map(row => row.workoutId))];
     const workouts = await db.workouts.bulkGet(ids);
-    const starts = new Map<number, number>();
+    const workoutMeta = new Map<number, { startedAt: number; note?: string }>();
     workouts.forEach((workout, index) => {
       // Sets enter progress charts once Finish commits the workout to history.
-      if (workout && workout.endedAt > 0) starts.set(ids[index], workout.startedAt);
+      if (workout && workout.endedAt > 0) {
+        const note = normalizeWorkoutNote(workout.note);
+        workoutMeta.set(ids[index], { startedAt: workout.startedAt, note });
+      }
     });
     return rows.flatMap(row => {
-      const workoutStartedAt = starts.get(row.workoutId);
-      return workoutStartedAt === undefined ? [] : [{ ...row, workoutStartedAt }];
+      const meta = workoutMeta.get(row.workoutId);
+      if (!meta) return [];
+      return meta.note !== undefined
+        ? [{ ...row, workoutStartedAt: meta.startedAt, workoutNote: meta.note }]
+        : [{ ...row, workoutStartedAt: meta.startedAt }];
     });
   });
 }
@@ -837,6 +886,14 @@ function parseBackup(value: unknown): Backup {
       hidden: Boolean(exercise.hidden),
       archived: Boolean(exercise.archived),
     })),
+    workouts: backup.workouts.map(workout => {
+      const normalizedNote = normalizeWorkoutNote(workout.note);
+      if (normalizedNote !== undefined) {
+        return { ...workout, note: normalizedNote };
+      }
+      const { note: _ignored, ...rest } = workout;
+      return rest;
+    }),
     workoutExercises: normalizeWorkoutExerciseOrders(backup.workoutExercises),
     sets: normalizeSetOrders(backup.sets),
   };

@@ -10,6 +10,7 @@ import {
   clampViewport,
   clientToLocal,
   formatBodyweightAxisLabel,
+  formatChartDetailNotes,
   formatMonthlyDayAxisLabel,
   formatPeriodAxisLabel,
   formatPeriodSubtitle,
@@ -24,6 +25,7 @@ import {
   zoomViewportAt,
 } from './expanded-graph-math';
 import type { BodyweightEntry, ChartSetRow, Workout } from './gainz-db';
+import { formatWorkoutTime } from './training-day';
 
 describe('expanded graph viewport zoom and pan', () => {
   it('initializes to full range for small datasets and caps initial window for huge series', () => {
@@ -242,5 +244,98 @@ describe('scales and detail sidebar builders', () => {
     expect(dayDetail.title).toBe('3 Dec 2026');
     expect(dayDetail.subtitle).toBe('Thursday');
     expect(dayDetail.stats.find(s => s.label === 'Duration')?.value).toBe('1h 15m');
+    expect(dayDetail.notes).toBeUndefined();
+  });
+
+  it('includes formatted workout notes in strength, volume, and monthly workout detail views when present', () => {
+    const mon = Date.parse('2026-11-09T10:00:00+01:00');
+    const thuMorning = Date.parse('2026-11-12T08:30:00+01:00');
+    const thuEvening = Date.parse('2026-11-12T18:15:00+01:00');
+
+    // Day with single workout omits redundant timestamp label
+    expect(formatChartDetailNotes([{ at: mon, note: 'Strong bench' }], 'Day', 1)).toEqual([
+      { text: 'Strong bench' },
+    ]);
+
+    // Day with multiple workouts labels notes by start time
+    expect(
+      formatChartDetailNotes(
+        [
+          { at: thuEvening, note: 'Evening accessories' },
+          { at: thuMorning, note: 'Morning squats' },
+        ],
+        'Day',
+        2,
+      ),
+    ).toEqual([
+      { label: formatWorkoutTime(thuMorning), text: 'Morning squats' },
+      { label: formatWorkoutTime(thuEvening), text: 'Evening accessories' },
+    ]);
+
+    // Week candles label notes with weekday + date (and time when two notes share a day)
+    const sessions: Session[] = [
+      { at: mon, topWeightKg: 80, repsAtTopWeight: 8, sets: 3, volumeKg: 1920, note: 'Solid opener' },
+      { at: thuMorning, topWeightKg: 85, repsAtTopWeight: 6, sets: 4, volumeKg: 2040, note: 'Morning PR' },
+      { at: thuEvening, topWeightKg: 82.5, repsAtTopWeight: 8, sets: 3, volumeKg: 1980, note: 'Backoff volume' },
+    ];
+    const [weekCandle] = buildCandles(sessions, 'Week', 'weight');
+    const weekCandleDetail = buildCandleDetail(weekCandle, 'weight', 'Week');
+    expect(weekCandleDetail.notes).toEqual([
+      { label: 'Mon 9 Nov', text: 'Solid opener' },
+      { label: `Thu 12 Nov · ${formatWorkoutTime(thuMorning)}`, text: 'Morning PR' },
+      { label: `Thu 12 Nov · ${formatWorkoutTime(thuEvening)}`, text: 'Backoff volume' },
+    ]);
+
+    // Volume details include workout notes for Day and Month periods
+    const rows: ChartSetRow[] = [
+      {
+        id: 1, workoutId: 1, workoutExerciseId: 1, exerciseId: 10, order: 0,
+        weightKg: 80, reps: 10, performedAt: mon, workoutStartedAt: mon,
+        workoutNote: 'Felt dialed in',
+      },
+      {
+        id: 2, workoutId: 1, workoutExerciseId: 1, exerciseId: 10, order: 1,
+        weightKg: 80, reps: 8, performedAt: mon + 1000, workoutStartedAt: mon,
+        workoutNote: 'Felt dialed in',
+      },
+    ];
+    const [dayVol] = buildVolumePeriods(rows, 'Day');
+    expect(buildVolumeDetail(dayVol, null, 'Day', false).notes).toEqual([
+      { text: 'Felt dialed in' },
+    ]);
+    const [monthVol] = buildVolumePeriods(rows, 'Month');
+    expect(buildVolumeDetail(monthVol, null, 'Month', true).notes).toEqual([
+      { label: '9 Nov', text: 'Felt dialed in' },
+    ]);
+
+    // Monthly workout chart details include single and multi-session workout notes
+    const dec3Morning = Date.parse('2026-12-03T08:00:00+01:00');
+    const monthWorkouts: Workout[] = [
+      {
+        id: 1,
+        startedAt: dec3Morning,
+        endedAt: Date.parse('2026-12-03T09:00:00+01:00'),
+        note: 'Quick morning upper',
+      },
+      {
+        id: 2,
+        startedAt: Date.parse('2026-12-03T18:30:00+01:00'),
+        endedAt: Date.parse('2026-12-03T19:30:00+01:00'),
+      },
+      {
+        id: 3,
+        startedAt: Date.parse('2026-12-05T14:00:00+01:00'),
+        endedAt: Date.parse('2026-12-05T15:10:00+01:00'),
+        note: 'Great leg pump',
+      },
+    ];
+    const series = buildMonthlyDaySeries('2026-12-05', monthWorkouts);
+    expect(buildMonthlyDayDetail(series[2], 3).notes).toEqual([
+      { label: formatWorkoutTime(dec3Morning), text: 'Quick morning upper' },
+    ]);
+    expect(buildMonthlyDayDetail(series[4], 3).notes).toEqual([
+      { text: 'Great leg pump' },
+    ]);
+    expect(buildMonthlyDayDetail(series[0], 3).notes).toBeUndefined();
   });
 });

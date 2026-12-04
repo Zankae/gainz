@@ -141,8 +141,8 @@ html.expanded-graph-open #gainz-update-bar {
 
 .expanded-graph-details {
   flex: 0 0 auto;
-  width: clamp(176px, 25%, 232px);
-  max-width: 42%;
+  width: clamp(184px, 27%, 248px);
+  max-width: 44%;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -195,15 +195,18 @@ html.expanded-graph-open #gainz-update-bar {
   flex-shrink: 0;
 }
 
-.expanded-graph-details-list {
+.expanded-graph-details-content {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 8px 12px 12px;
+  padding: 8px 12px 10px;
+}
+
+.expanded-graph-details-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .expanded-graph-details-row {
@@ -212,7 +215,7 @@ html.expanded-graph-open #gainz-update-bar {
   justify-content: space-between;
   gap: 8px;
   font-size: 12px;
-  padding-bottom: 4px;
+  padding-bottom: 3px;
   border-bottom: 1px solid var(--grid);
 }
 
@@ -230,11 +233,57 @@ html.expanded-graph-open #gainz-update-bar {
   margin: 0;
   font-family: var(--font-display);
   font-variant-numeric: tabular-nums;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   text-align: right;
   color: var(--text);
   white-space: nowrap;
+}
+
+.expanded-graph-details-notes {
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.expanded-graph-details-notes-heading {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-bottom: 4px;
+}
+
+.expanded-graph-note-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 108px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.expanded-graph-note-item {
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border-left: 2.5px solid var(--accent);
+}
+
+.expanded-graph-note-date {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--accent);
+  margin-bottom: 1px;
+}
+
+.expanded-graph-note-text {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .expanded-graph-stage {

@@ -13,8 +13,9 @@ Track your workouts, see progress with candlestick charts, and keep all your dat
 - Hold a template in Load Template to rename it, add/remove/reorder exercises, and edit sets with optional weights and reps. Save Changes updates the template; Cancel leaves it unchanged. Create a template directly with New Template.
 - Five starter templates match the Tuesday–Sunday training split and selected hearted exercises, with quad/hamstring emphasis and shoulders first on Saturday's machine day. They are added once without replacing existing data; weights and reps start at zero for you to fill in.
 - Hold an exercise in the workout picker or Profile's Exercise Library to edit its name, muscle group, equipment, per-hand label, and favorite status; existing workout logs stay linked
+- Add a short note at the top of the Workout screen about how the session went; it saves automatically when you finish, can be edited afterwards when holding a workout in History, and displays in History (list & calendar) and chart/expanded graph detail views
 - Browse your history in list or calendar view
-- Hold a workout day in History's list view (whether collapsed or expanded) to edit its date, time, exercises, order, and sets, or delete the workout
+- Hold a workout day in History's list view (whether collapsed or expanded) to edit its date, time, note, exercises, order, and sets, or delete the workout
 - Training days roll over at 06:00 Sweden time (Europe/Stockholm), so late-night workouts count toward the previous day across history, summaries, and progress charts
 - View progress with TradingView-style candlestick charts
 - Hold any graph (strength weight/reps, volume, total volume, bodyweight, or monthly workouts) to open a locked-landscape expanded view with pinch-to-zoom, timeline panning, detailed bottom dates, and a collapsible left-side details panel
