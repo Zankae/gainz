@@ -1,12 +1,15 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
+  addExerciseToWorkout,
+  addSetToWorkoutExercise,
   chartRowsForAllExercises,
   chartRowsForExercise,
   db,
   deleteExercise,
   exportBackup,
   finishWorkout,
+  getActiveWorkout,
   getDraftWorkout,
   lastPerformance,
   normalizeWorkoutNote,
@@ -21,6 +24,7 @@ import {
 import { buildCandles, sessionsFromSets } from './gainz-candles';
 import { buildVolumePeriods } from './gainz-volume';
 import {
+  continueFinishedWorkout,
   countWorkoutSets,
   deleteFinishedWorkout,
   formatActiveWorkoutSets,
@@ -560,5 +564,141 @@ describe('workout notes lifecycle, editing, backup, and chart feeds', () => {
       { at: t1, note: 'Heavy push day PR' },
       { at: t3, note: 'Lighter technique session' },
     ]);
+  });
+});
+
+describe('continuing finished workouts', () => {
+  it('reopens a finished workout preserving start time, note, exercises, and sets, and supports logging more sets before re-finishing', async () => {
+    await seedIfEmpty();
+    const [ex1, ex2, ex3] = await db.exercises.limit(3).toArray();
+
+    // Earlier finished workout to verify lastPerformance excludes the resumed workout
+    await saveDraftWorkout({
+      exercises: [{ exerciseId: ex1.id!, sets: [{ weightKg: 50, reps: 10 }] }],
+    });
+    const priorId = await startWorkout();
+    await finishWorkout(priorId);
+    const priorStart = Date.parse('2026-12-01T10:00:00Z');
+    await db.workouts.update(priorId, { startedAt: priorStart, endedAt: priorStart + 1_800_000 });
+
+    // Workout the user accidentally finished early
+    await saveDraftWorkout({
+      exercises: [
+        { exerciseId: ex1.id!, sets: [{ weightKg: 60, reps: 8 }, { weightKg: 62.5, reps: 8 }] },
+        { exerciseId: ex2.id!, sets: [{ weightKg: 30, reps: 12 }] },
+      ],
+      note: 'Accidentally hit finish halfway through',
+    });
+    const workoutId = await startWorkout();
+    await finishWorkout(workoutId);
+    const original = (await db.workouts.get(workoutId))!;
+    expect(original.endedAt).toBeGreaterThan(0);
+
+    // Unrelated staged draft & template should remain untouched
+    await saveDraftWorkout({
+      exercises: [{ exerciseId: ex3.id!, sets: [{ weightKg: 20, reps: 15 }] }],
+    });
+    const draftBefore = await getDraftWorkout();
+
+    const resumed = await continueFinishedWorkout(workoutId);
+    expect(resumed).toEqual({
+      id: workoutId,
+      startedAt: original.startedAt,
+      endedAt: 0,
+      note: 'Accidentally hit finish halfway through',
+    });
+    expect(await getActiveWorkout()).toEqual(resumed);
+    expect(await getDraftWorkout()).toEqual(draftBefore);
+
+    // While active, resumed workout is temporarily excluded from finished charts & lastPerformance
+    expect((await lastPerformance(ex1.id!, workoutId)).map(s => s.weightKg)).toEqual([50]);
+    expect((await chartRowsForExercise(ex1.id!)).every(r => r.workoutId !== workoutId)).toBe(true);
+
+    // Keep logging: add another set to ex1, add a new exercise ex3, update note
+    const wes = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
+      .sort((a, b) => a.order - b.order);
+    expect(wes.map(we => we.exerciseId)).toEqual([ex1.id, ex2.id]);
+
+    const addedSet = await addSetToWorkoutExercise(wes[0].id!, { weightKg: 65, reps: 6 });
+    expect(addedSet.order).toBe(2);
+
+    const addedEx = await addExerciseToWorkout(workoutId, ex3.id!);
+    expect(addedEx.workoutExercise.order).toBe(2);
+    await db.sets.update(addedEx.initialSet.id!, { weightKg: 25, reps: 12 });
+
+    await updateActiveWorkoutNote(workoutId, 'Finished all sets after continuing');
+
+    // Finish again
+    await finishWorkout(workoutId);
+    expect(await getActiveWorkout()).toBeUndefined();
+
+    const refinalized = (await db.workouts.get(workoutId))!;
+    expect(refinalized.startedAt).toBe(original.startedAt);
+    expect(refinalized.endedAt).toBeGreaterThanOrEqual(original.endedAt);
+    expect(refinalized.note).toBe('Finished all sets after continuing');
+
+    const loaded = await loadWorkoutForEdit(workoutId);
+    expect(loaded.exercises.map(ex => ex.exerciseId)).toEqual([ex1.id, ex2.id, ex3.id]);
+    expect(loaded.exercises[0].sets.map(s => ({ order: s.order, weightKg: s.weightKg, reps: s.reps }))).toEqual([
+      { order: 0, weightKg: 60, reps: 8 },
+      { order: 1, weightKg: 62.5, reps: 8 },
+      { order: 2, weightKg: 65, reps: 6 },
+    ]);
+    expect(loaded.exercises[2].sets.map(s => ({ order: s.order, weightKg: s.weightKg, reps: s.reps }))).toEqual([
+      { order: 0, weightKg: 25, reps: 12 },
+    ]);
+    expect(await repairOrderIndices()).toEqual({ workoutExercisesUpdated: 0, setsUpdated: 0 });
+
+    // Downstream PBs & charts now reflect the newly added sets
+    const pbs = await personalBests();
+    expect(pbs.find(pb => pb.exercise.id === ex1.id)?.weight).toBe(65);
+    expect(pbs.find(pb => pb.exercise.id === ex3.id)?.weight).toBe(25);
+  });
+
+  it('refuses to create a second active workout unless discardActive is true, and rejects invalid targets', async () => {
+    await seedIfEmpty();
+    const [ex1, ex2] = await db.exercises.limit(2).toArray();
+
+    await saveDraftWorkout({
+      exercises: [{ exerciseId: ex1.id!, sets: [{ weightKg: 70, reps: 8 }] }],
+    });
+    const finishedId = await startWorkout();
+    await finishWorkout(finishedId);
+    const finishedBefore = (await db.workouts.get(finishedId))!;
+
+    await saveDraftWorkout({
+      exercises: [{ exerciseId: ex2.id!, sets: [{ weightKg: 40, reps: 10 }] }],
+    });
+    const activeId = await startWorkout();
+
+    // Non-existent and already-active workouts are rejected
+    await expect(continueFinishedWorkout(999999)).rejects.toThrow('no longer exists');
+    await expect(continueFinishedWorkout(activeId)).rejects.toThrow('already active');
+
+    // Refuses to overwrite existing active workout by default
+    await expect(continueFinishedWorkout(finishedId)).rejects.toThrow('active workout');
+    expect(await db.workouts.get(finishedId)).toEqual(finishedBefore);
+    expect((await getActiveWorkout())?.id).toBe(activeId);
+
+    // Explicitly discarding the active workout atomically removes it and reopens the finished one
+    const resumed = await continueFinishedWorkout(finishedId, { discardActive: true });
+    expect(resumed.id).toBe(finishedId);
+    expect(resumed.endedAt).toBe(0);
+    expect(await db.workouts.where('endedAt').equals(0).count()).toBe(1);
+    expect(await db.workouts.get(activeId)).toBeUndefined();
+    expect(await db.workoutExercises.where('workoutId').equals(activeId).count()).toBe(0);
+    expect(await db.sets.where('workoutId').equals(activeId).count()).toBe(0);
+  });
+
+  it('seeds a placeholder set if a resumed workout exercise somehow had zero sets', async () => {
+    await seedIfEmpty();
+    const [ex1] = await db.exercises.limit(1).toArray();
+    const workoutId = await db.workouts.add({ startedAt: 1000, endedAt: 2000 });
+    const weId = await db.workoutExercises.add({ workoutId, exerciseId: ex1.id!, order: 0 });
+
+    await continueFinishedWorkout(workoutId);
+    const sets = await db.sets.where('workoutExerciseId').equals(weId).toArray();
+    expect(sets).toHaveLength(1);
+    expect(sets[0]).toMatchObject({ workoutId, exerciseId: ex1.id!, order: 0, weightKg: 0, reps: 0 });
   });
 });

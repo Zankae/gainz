@@ -291,6 +291,71 @@ export async function deleteFinishedWorkout(workoutId: number): Promise<void> {
   });
 }
 
+export interface ContinueWorkoutOptions {
+  /** If true, atomically discard any currently active workout before resuming this one. */
+  discardActive?: boolean;
+}
+
+/**
+ * Reopen a finished workout as the active workout (`endedAt = 0`) inside a single transaction.
+ * Preserves the original start time, note, exercises, sets, and order indices so the user can
+ * keep logging where they left off. Refuses to create a second active workout unless
+ * `discardActive: true` is explicitly passed.
+ */
+export async function continueFinishedWorkout(
+  workoutId: number,
+  options?: ContinueWorkoutOptions,
+): Promise<Workout> {
+  return db.transaction('rw', db.workouts, db.workoutExercises, db.sets, async () => {
+    const workout = await db.workouts.get(workoutId);
+    if (!workout) throw new Error('This workout no longer exists.');
+    if (workout.endedAt <= 0) {
+      throw new Error('This workout is already active.');
+    }
+
+    const activeWorkouts = await db.workouts.where('endedAt').equals(0).toArray();
+    if (activeWorkouts.length > 0) {
+      if (!options?.discardActive) {
+        throw new Error('Finish or discard your active workout before continuing this one.');
+      }
+      for (const active of activeWorkouts) {
+        if (active.id === undefined) continue;
+        const activeWeRows = await db.workoutExercises.where('workoutId').equals(active.id).toArray();
+        const activeWeIds = activeWeRows.map(row => row.id).filter((id): id is number => id !== undefined);
+        if (activeWeIds.length) {
+          await db.sets.where('workoutExerciseId').anyOf(activeWeIds).delete();
+        }
+        await db.sets.where('workoutId').equals(active.id).delete();
+        await db.workoutExercises.where('workoutId').equals(active.id).delete();
+        await db.workouts.delete(active.id);
+      }
+    }
+
+    // Ensure every exercise has at least one set so the active Workout screen can safely append sets.
+    const weRows = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
+      .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
+    for (const we of weRows) {
+      if (we.id === undefined) continue;
+      const setCount = await db.sets.where('workoutExerciseId').equals(we.id).count();
+      if (setCount === 0) {
+        await db.sets.add({
+          workoutExerciseId: we.id,
+          workoutId,
+          exerciseId: we.exerciseId,
+          performedAt: Date.now(),
+          order: 0,
+          weightKg: 0,
+          reps: 0,
+        });
+      }
+    }
+
+    const resumed: Workout = { ...workout, endedAt: 0 };
+    await db.workouts.put(resumed);
+    return resumed;
+  });
+}
+
 export interface ActiveWorkoutSetCounts {
   totalSets: number;
   completedSets: number;

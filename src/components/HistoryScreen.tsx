@@ -585,6 +585,16 @@ export default function HistoryScreen({ onNavigate }: { onNavigate?: (tab: 'home
             setExpandedId(current => current === deletedId ? null : current);
             void loadWorkouts();
           }}
+          onContinued={continued => {
+            setEditingWorkoutId(null);
+            setSelectedDayKey(null);
+            setExpandedId(current => current === continued.id ? null : current);
+            if (onNavigate) {
+              onNavigate('workout');
+            } else {
+              void loadWorkouts();
+            }
+          }}
           onExerciseUpdated={() => {
             void loadWorkouts();
           }}

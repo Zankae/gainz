@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { normalizeReps, normalizeWeight, type Exercise, type Workout } from '../gainz-db';
+import { getActiveWorkout, normalizeReps, normalizeWeight, type Exercise, type Workout } from '../gainz-db';
 import {
+  continueFinishedWorkout,
   deleteFinishedWorkout,
   loadWorkoutForEdit,
   resolveEditedWorkoutTimes,
@@ -30,6 +31,7 @@ interface WorkoutEditorProps {
   onClose: () => void;
   onSaved: (workout: Workout) => void;
   onDeleted: (workoutId: number) => void;
+  onContinued: (workout: Workout) => void;
   onExerciseUpdated?: () => void;
 }
 
@@ -38,6 +40,7 @@ export default function WorkoutEditor({
   onClose,
   onSaved,
   onDeleted,
+  onContinued,
   onExerciseUpdated,
 }: WorkoutEditorProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -60,17 +63,21 @@ export default function WorkoutEditor({
   const [endInput, setEndInput] = useState('');
   const [noteInput, setNoteInput] = useState('');
   const [entries, setEntries] = useState<EditableExercise[]>([]);
+  const [dirty, setDirty] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [showPicker, setShowPicker] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [continueConfirm, setContinueConfirm] = useState<'resume' | 'overwrite-active' | null>(null);
 
   const load = async () => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
     setLoadError('');
+    setDirty(false);
+    setContinueConfirm(null);
     try {
       const loaded = await loadWorkoutForEdit(workoutId);
       if (loadSeqRef.current !== seq) return;
@@ -119,11 +126,13 @@ export default function WorkoutEditor({
 
   const updateSets = (index: number, update: (sets: EditableSet[]) => EditableSet[]) => {
     setError('');
+    setDirty(true);
     setEntries(current => current.map((entry, i) => i === index ? { ...entry, sets: update(entry.sets) } : entry));
   };
 
   const moveExercise = (index: number, offset: number) => {
     setError('');
+    setDirty(true);
     setEntries(current => {
       const result = [...current];
       [result[index], result[index + offset]] = [result[index + offset], result[index]];
@@ -198,6 +207,40 @@ export default function WorkoutEditor({
     }
   };
 
+  const requestContinue = async () => {
+    if (savingRef.current || loading || loadError || !originalWorkout) return;
+    setError('');
+    try {
+      const active = await getActiveWorkout();
+      if (active?.id !== undefined && active.id !== workoutId) {
+        setContinueConfirm('overwrite-active');
+      } else {
+        setContinueConfirm('resume');
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not check active workout status.');
+    }
+  };
+
+  const confirmContinue = async () => {
+    if (savingRef.current || !continueConfirm) return;
+    const discardActive = continueConfirm === 'overwrite-active';
+    savingRef.current = true;
+    setSaving(true);
+    setContinueConfirm(null);
+    setError('');
+    try {
+      const resumed = await continueFinishedWorkout(workoutId, { discardActive });
+      dialogRef.current?.close();
+      onContinued(resumed);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not continue the workout. Please try again.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
+  };
+
   const totalSets = entries.reduce((total, entry) => total + entry.sets.length, 0);
 
   return (
@@ -209,11 +252,12 @@ export default function WorkoutEditor({
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
         if (showDeleteConfirm) setShowDeleteConfirm(false);
+        else if (continueConfirm) setContinueConfirm(null);
         else if (showPicker) setShowPicker(false);
         else close();
       }}
     >
-      <form className="template-editor-layout" onSubmit={save} inert={showPicker || showDeleteConfirm}>
+      <form className="template-editor-layout" onSubmit={save} inert={showPicker || showDeleteConfirm || continueConfirm !== null}>
         <header className="template-editor-header">
           <div>
             <h2 id={titleId}>Edit Workout</h2>
@@ -240,13 +284,22 @@ export default function WorkoutEditor({
             </div>
           ) : (
             <fieldset className="template-editor-fields" disabled={saving}>
+              <button
+                type="button"
+                className="workout-continue-button"
+                onClick={() => void requestContinue()}
+              >
+                <span aria-hidden="true">▶</span>
+                Continue Workout
+              </button>
+
               <div className="template-name-card">
                 <label htmlFor={dateId}>Date</label>
                 <input
                   id={dateId}
                   type="date"
                   value={dateInput}
-                  onChange={event => { setError(''); setDateInput(event.target.value); }}
+                  onChange={event => { setError(''); setDirty(true); setDateInput(event.target.value); }}
                   required
                 />
                 <div className="workout-time-row">
@@ -256,7 +309,7 @@ export default function WorkoutEditor({
                       id={startId}
                       type="time"
                       value={startInput}
-                      onChange={event => { setError(''); setStartInput(event.target.value); }}
+                      onChange={event => { setError(''); setDirty(true); setStartInput(event.target.value); }}
                       required
                     />
                   </div>
@@ -266,7 +319,7 @@ export default function WorkoutEditor({
                       id={endId}
                       type="time"
                       value={endInput}
-                      onChange={event => { setError(''); setEndInput(event.target.value); }}
+                      onChange={event => { setError(''); setDirty(true); setEndInput(event.target.value); }}
                       required
                     />
                   </div>
@@ -278,7 +331,7 @@ export default function WorkoutEditor({
                     rows={3}
                     placeholder="How did the workout go?"
                     value={noteInput}
-                    onChange={event => { setError(''); setNoteInput(event.target.value); }}
+                    onChange={event => { setError(''); setDirty(true); setNoteInput(event.target.value); }}
                   />
                 </div>
               </div>
@@ -299,6 +352,7 @@ export default function WorkoutEditor({
                         aria-label={`Remove ${exerciseName}`}
                         onClick={() => {
                           setError('');
+                          setDirty(true);
                           setEntries(current => current.filter((_, i) => i !== index));
                         }}
                       >
@@ -431,15 +485,18 @@ export default function WorkoutEditor({
             selectedIds={new Set(entries.map(entry => entry.exerciseId))}
             onSelect={exercise => {
               setError('');
-              setEntries(current => current.some(entry => entry.exerciseId === exercise.id) ? current : [
-                ...current,
-                {
-                  key: `new-${++nextKeyRef.current}`,
-                  exerciseId: exercise.id!,
-                  exercise,
-                  sets: [{ weight: '', reps: '' }],
-                },
-              ]);
+              if (!entries.some(entry => entry.exerciseId === exercise.id)) {
+                setDirty(true);
+                setEntries(current => current.some(entry => entry.exerciseId === exercise.id) ? current : [
+                  ...current,
+                  {
+                    key: `new-${++nextKeyRef.current}`,
+                    exerciseId: exercise.id!,
+                    exercise,
+                    sets: [{ weight: '', reps: '' }],
+                  },
+                ]);
+              }
               setShowPicker(false);
             }}
             onExerciseUpdated={exercise => {
@@ -458,6 +515,21 @@ export default function WorkoutEditor({
         destructive
         onConfirm={() => void confirmDelete()}
         onCancel={() => setShowDeleteConfirm(false)}
+      />
+
+      <ConfirmDialog
+        open={continueConfirm !== null}
+        title={continueConfirm === 'overwrite-active' ? 'Workout Already Active' : 'Continue Workout?'}
+        message={
+          (continueConfirm === 'overwrite-active'
+            ? 'You already have an active workout in progress. Discard the active workout and continue this workout instead?'
+            : 'Reopen this workout in the Workout tab so you can keep logging sets. Your original start time and logged sets will be kept.')
+          + (dirty ? '\n\nUnsaved edits in this form will not be applied.' : '')
+        }
+        confirmLabel={continueConfirm === 'overwrite-active' ? 'Discard & Continue' : 'Continue'}
+        destructive={continueConfirm === 'overwrite-active'}
+        onConfirm={() => void confirmContinue()}
+        onCancel={() => setContinueConfirm(null)}
       />
     </dialog>
   );
