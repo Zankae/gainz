@@ -20,12 +20,15 @@ import {
   type Workout,
   type SetEntry,
   type DraftExercise,
+  type Template,
 } from '../gainz-db';
 import StepperInput from './StepperInput';
 import ExercisePicker from './ExercisePicker';
 import RestTimer from './RestTimer';
 import ConfirmDialog from './ConfirmDialog';
 import { formatTrainingDate, formatWorkoutTime } from '../training-day';
+import { ensureRoutineTemplates } from '../routine-templates';
+import { applyTemplateToActiveWorkout, mergeTemplateIntoDraftExercises, templateExercises } from '../templates';
 import { countWorkoutSets, formatActiveWorkoutSets } from '../workouts';
 import './WorkoutNote.css';
 
@@ -55,6 +58,10 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
   const [exercises, setExercises] = useState<LocalExercise[]>([]);
   const [note, setNote] = useState('');
   const [showPicker, setShowPicker] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [applyingTemplate, setApplyingTemplate] = useState(false);
   const [confirm, setConfirm] = useState<{ title: string; message: string; confirmLabel?: string; onConfirm: () => void; destructive?: boolean } | null>(null);
   const [showSummary, setShowSummary] = useState(false);
   const [summaryData, setSummaryData] = useState<{ startedAt: number; endedAt: number; setCount: number; note?: string } | null>(null);
@@ -63,6 +70,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
   const noteRef = useRef('');
   const exercisesRef = useRef<LocalExercise[]>([]);
   exercisesRef.current = exercises;
+  const applyingTemplateRef = useRef(false);
   const noteTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   // --- Load state on mount ---
@@ -206,6 +214,94 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
     }
 
     setShowPicker(false);
+  };
+
+  const openTemplatePicker = async () => {
+    setShowTemplates(true);
+    setTemplatesLoading(true);
+    try {
+      await ensureRoutineTemplates();
+      setTemplates(await db.templates.toArray());
+    } finally {
+      setTemplatesLoading(false);
+    }
+  };
+
+  const handleLoadTemplate = async (template: Template) => {
+    if (applyingTemplateRef.current) return;
+    applyingTemplateRef.current = true;
+    setApplyingTemplate(true);
+    try {
+      if (workout && workout.endedAt === 0 && workout.id !== undefined) {
+        const { added, lastUsedAt } = await applyTemplateToActiveWorkout(workout.id, template);
+        const newLocal: LocalExercise[] = [];
+        for (const item of added) {
+          const last = await lastPerformance(item.exercise.id!, workout.id);
+          newLocal.push({
+            exerciseId: item.exercise.id!,
+            exercise: item.exercise,
+            weId: item.workoutExercise.id,
+            sets: item.sets.map(s => ({ id: s.id, weightKg: s.weightKg, reps: s.reps })),
+            lastTime: last.length ? last : null,
+            lastTimeLoading: false,
+          });
+        }
+        if (newLocal.length > 0) {
+          setExercises(current => {
+            const existingIds = new Set(current.map(ex => ex.exerciseId));
+            const fresh = newLocal.filter(item => !existingIds.has(item.exerciseId));
+            return fresh.length ? [...current, ...fresh] : current;
+          });
+        }
+        setTemplates(prev => prev.map(t => t.id === template.id ? { ...t, lastUsedAt } : t));
+      } else {
+        const currentDraft: DraftExercise[] = exercisesRef.current.map(e => ({
+          exerciseId: e.exerciseId,
+          sets: e.sets.map(s => ({ weightKg: s.weightKg, reps: s.reps })),
+        }));
+        const { added } = mergeTemplateIntoDraftExercises(currentDraft, template);
+        const newLocal: LocalExercise[] = [];
+        for (const item of added) {
+          const exercise = await db.exercises.get(item.exerciseId);
+          if (!exercise) continue;
+          const last = await lastPerformance(item.exerciseId);
+          newLocal.push({
+            exerciseId: item.exerciseId,
+            exercise,
+            sets: item.sets.map(s => ({ weightKg: s.weightKg, reps: s.reps })),
+            lastTime: last.length ? last : null,
+            lastTimeLoading: false,
+          });
+        }
+        if (newLocal.length > 0) {
+          const existingIds = new Set(exercisesRef.current.map(ex => ex.exerciseId));
+          const fresh = newLocal.filter(item => !existingIds.has(item.exerciseId));
+          if (fresh.length > 0) {
+            const merged = [...exercisesRef.current, ...fresh];
+            setExercises(merged);
+            await persistDraftIfNeeded(merged);
+          }
+        }
+        if (template.id !== undefined) {
+          const lastUsedAt = Date.now();
+          await db.templates.update(template.id, { lastUsedAt });
+          setTemplates(prev => prev.map(t => t.id === template.id ? { ...t, lastUsedAt } : t));
+        }
+      }
+      setShowTemplates(false);
+    } catch (err) {
+      setShowTemplates(false);
+      setConfirm({
+        title: 'Could not load template',
+        message: err instanceof Error ? err.message : 'Please try again.',
+        confirmLabel: 'OK',
+        destructive: false,
+        onConfirm: () => setConfirm(null),
+      });
+    } finally {
+      applyingTemplateRef.current = false;
+      setApplyingTemplate(false);
+    }
   };
 
   const removeExercise = (index: number) => {
@@ -659,34 +755,55 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         ))}
       </div>
 
-      {/* Add Exercise button */}
+      {/* Add Exercise & Load Template buttons */}
       {exercises.length === 0 && !isRunning && (
         <div style={{ padding: 32, textAlign: 'center', color: 'var(--muted)' }}>
           <div style={{ fontSize: 14, marginBottom: 8 }}>
-            Add exercises to get started
+            Add exercises or load a template to get started
           </div>
         </div>
       )}
 
-      <button
-        onClick={() => setShowPicker(true)}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          gap: 6,
-          width: 'calc(100% - 24px)',
-          margin: '0 12px 24px',
-          padding: '14px 0',
-          borderRadius: 'var(--radius)',
-          border: '2px dashed var(--border)',
-          color: 'var(--muted)',
-          fontSize: 15,
-          fontWeight: 600,
-        }}
-      >
-        + Add Exercise
-      </button>
+      <div style={{ display: 'flex', gap: 8, margin: '0 12px 24px' }}>
+        <button
+          type="button"
+          onClick={() => setShowPicker(true)}
+          style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+            padding: '14px 8px',
+            borderRadius: 'var(--radius)',
+            border: '2px dashed var(--border)',
+            color: 'var(--muted)',
+            fontSize: 15,
+            fontWeight: 600,
+          }}
+        >
+          + Add Exercise
+        </button>
+        <button
+          type="button"
+          onClick={() => void openTemplatePicker()}
+          style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6,
+            padding: '14px 8px',
+            borderRadius: 'var(--radius)',
+            background: 'var(--accent-dim)',
+            color: 'var(--accent)',
+            fontSize: 15,
+            fontWeight: 600,
+          }}
+        >
+          Load Template
+        </button>
+      </div>
 
       {/* Exercise Picker */}
       {showPicker && (
@@ -700,6 +817,102 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
           selectedIds={new Set(exercises.map(e => e.exerciseId))}
         />
       )}
+
+      {/* Template Picker */}
+      {showTemplates && (() => {
+        const currentExerciseIds = new Set(exercises.map(e => e.exerciseId));
+        return (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 1100,
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'center',
+              background: 'rgba(0,0,0,.5)',
+            }}
+            onClick={() => { if (!applyingTemplate) setShowTemplates(false); }}
+          >
+            <div
+              style={{
+                background: 'var(--surface)',
+                borderRadius: 'var(--radius) var(--radius) 0 0',
+                padding: '20px 16px calc(32px + env(safe-area-inset-bottom, 0px))',
+                maxWidth: 480,
+                width: '100%',
+                maxHeight: '65vh',
+                overflowY: 'auto',
+              }}
+              onClick={e => e.stopPropagation()}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <h3 style={{ fontFamily: 'var(--font-display)', fontSize: 18 }}>Load Template</h3>
+                <button
+                  type="button"
+                  aria-label="Close templates"
+                  disabled={applyingTemplate}
+                  onClick={() => setShowTemplates(false)}
+                  style={{ fontSize: 22 }}
+                >
+                  ✕
+                </button>
+              </div>
+              <p style={{ color: 'var(--muted)', fontSize: 12, marginBottom: 12 }}>
+                {exercises.length > 0
+                  ? 'Tap a template to add its missing exercises. Exercises already in this workout are skipped.'
+                  : 'Tap a template to load its exercises into this workout.'}
+              </p>
+              {templatesLoading ? (
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: 14 }}>
+                  Loading templates…
+                </div>
+              ) : templates.length === 0 ? (
+                <div style={{ padding: 24, textAlign: 'center', color: 'var(--muted)', fontSize: 14 }}>
+                  No templates yet. Create one from Home or save a workout from History.
+                </div>
+              ) : (
+                templates.map(t => {
+                  const planned = templateExercises(t);
+                  const existingCount = planned.filter(ex => currentExerciseIds.has(ex.exerciseId)).length;
+                  const toAddCount = planned.length - existingCount;
+                  const subtitle = planned.length === 0
+                    ? 'No exercises'
+                    : toAddCount === 0
+                      ? `All ${planned.length} exercise${planned.length !== 1 ? 's' : ''} already in workout`
+                      : existingCount > 0
+                        ? `Adds ${toAddCount} new · skips ${existingCount} already in workout`
+                        : `${planned.length} exercise${planned.length !== 1 ? 's' : ''}${t.lastUsedAt ? ` · last used ${formatTrainingDate(t.lastUsedAt)}` : ''}`;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      disabled={applyingTemplate || toAddCount === 0}
+                      onClick={() => void handleLoadTemplate(t)}
+                      style={{
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '12px 14px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--surface-2)',
+                        color: 'var(--text)',
+                        marginBottom: 8,
+                        fontSize: 14,
+                        fontWeight: 500,
+                      }}
+                    >
+                      {t.name}
+                      <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 2 }}>
+                        {subtitle}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Confirm Dialog */}
       <ConfirmDialog
