@@ -5,8 +5,10 @@ import {
   addSetToWorkoutExercise,
   chartRowsForAllExercises,
   chartRowsForExercise,
+  copyLastTimeSets,
   db,
   deleteExercise,
+  deleteSetFromWorkout,
   exportBackup,
   finishWorkout,
   getActiveWorkout,
@@ -23,6 +25,7 @@ import {
 } from './gainz-db';
 import { buildCandles, sessionsFromSets } from './gainz-candles';
 import { buildVolumePeriods } from './gainz-volume';
+import { applyTemplateToActiveWorkout, saveTemplate } from './templates';
 import {
   continueFinishedWorkout,
   countWorkoutSets,
@@ -700,5 +703,178 @@ describe('continuing finished workouts', () => {
     const sets = await db.sets.where('workoutExerciseId').equals(weId).toArray();
     expect(sets).toHaveLength(1);
     expect(sets[0]).toMatchObject({ workoutId, exerciseId: ex1.id!, order: 0, weightKg: 0, reps: 0 });
+  });
+
+  it('logs everything accurately end-to-end across finish -> continue -> reload template (skipping 2 logged exercises) -> complete remaining exercises -> finish', async () => {
+    await seedIfEmpty();
+    const [ex1, ex2, ex3, ex4, ex5, ex6] = await db.exercises.limit(6).toArray();
+
+    // Prior history so "Use Last Time" works on ex4
+    await saveDraftWorkout({
+      exercises: [
+        { exerciseId: ex4.id!, sets: [{ weightKg: 55, reps: 10 }, { weightKg: 55, reps: 9 }] },
+      ],
+    });
+    const priorId = await startWorkout();
+    await finishWorkout(priorId);
+    const priorStart = Date.parse('2026-12-01T16:00:00Z');
+    await db.workouts.update(priorId, { startedAt: priorStart, endedAt: priorStart + 2_400_000 });
+
+    // Create a 6-exercise template (like a routine day with 3 placeholder sets each)
+    const template = await saveTemplate(undefined, 'Full Session', [
+      { exerciseId: ex1.id!, sets: [{ weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }] },
+      { exerciseId: ex2.id!, sets: [{ weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }] },
+      { exerciseId: ex3.id!, sets: [{ weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }] },
+      { exerciseId: ex4.id!, sets: [{ weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }] },
+      { exerciseId: ex5.id!, sets: [{ weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }] },
+      { exerciseId: ex6.id!, sets: [{ weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }] },
+    ]);
+
+    // 1. Start workout from template and log the first 2 exercises
+    await saveDraftWorkout({
+      exercises: template.exerciseIds.map(exerciseId => ({
+        exerciseId,
+        sets: [{ weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }, { weightKg: 0, reps: 0 }],
+      })),
+    });
+    const workoutId = await startWorkout();
+    const initialStartedAt = (await db.workouts.get(workoutId))!.startedAt;
+    const initialWes = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
+      .sort((a, b) => a.order - b.order);
+
+    // Log 3 sets on ex1 and 2 sets (leaving 3rd at 0 reps) on ex2
+    const ex1Sets = (await db.sets.where('workoutExerciseId').equals(initialWes[0].id!).toArray()).sort((a, b) => a.order - b.order);
+    await db.sets.update(ex1Sets[0].id!, { weightKg: 70, reps: 10 });
+    await db.sets.update(ex1Sets[1].id!, { weightKg: 72.5, reps: 8 });
+    await db.sets.update(ex1Sets[2].id!, { weightKg: 72.5, reps: 7 });
+
+    const ex2Sets = (await db.sets.where('workoutExerciseId').equals(initialWes[1].id!).toArray()).sort((a, b) => a.order - b.order);
+    await db.sets.update(ex2Sets[0].id!, { weightKg: 40, reps: 12 });
+    await db.sets.update(ex2Sets[1].id!, { weightKg: 42.5, reps: 10 });
+
+    // 2. Accidentally finish early — ex3..ex6 and ex2's unlogged 3rd set are pruned
+    await finishWorkout(workoutId);
+    expect(await db.workoutExercises.where('workoutId').equals(workoutId).count()).toBe(2);
+    expect(await db.sets.where('workoutId').equals(workoutId).count()).toBe(5);
+
+    // 3. Continue the finished workout
+    const resumed = await continueFinishedWorkout(workoutId);
+    expect(resumed.startedAt).toBe(initialStartedAt);
+    expect(resumed.endedAt).toBe(0);
+
+    // 4. Reload the same template into the active workout — ex1 and ex2 are skipped, ex3..ex6 added
+    const applied = await applyTemplateToActiveWorkout(workoutId, template);
+    expect(applied.skippedCount).toBe(2);
+    expect(applied.added.map(item => item.exercise.id)).toEqual([ex3.id, ex4.id, ex5.id, ex6.id]);
+
+    // 5. Log remaining exercises with realistic edits:
+    //    - Add a 3rd set to already-existing ex2
+    const resumedWes = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
+      .sort((a, b) => a.order - b.order);
+    expect(resumedWes.map(we => we.exerciseId)).toEqual([ex1.id, ex2.id, ex3.id, ex4.id, ex5.id, ex6.id]);
+    await addSetToWorkoutExercise(resumedWes[1].id!, { weightKg: 42.5, reps: 9 });
+
+    //    - Log sets on template-loaded ex3, deleting its middle placeholder set first
+    const [addedEx3, addedEx4, addedEx5] = applied.added;
+    await db.sets.update(addedEx3.sets[0].id!, { weightKg: 30, reps: 12 });
+    await deleteSetFromWorkout(addedEx3.sets[1].id!);
+    await db.sets.update(addedEx3.sets[2].id!, { weightKg: 32.5, reps: 10 });
+
+    //    - Use Last Time on template-loaded ex4, then add a 3rd set
+    const lastEx4 = await lastPerformance(ex4.id!, workoutId);
+    expect(lastEx4.map(s => ({ weightKg: s.weightKg, reps: s.reps }))).toEqual([
+      { weightKg: 55, reps: 10 },
+      { weightKg: 55, reps: 9 },
+    ]);
+    await copyLastTimeSets(addedEx4.workoutExercise.id!, lastEx4);
+    await addSetToWorkoutExercise(addedEx4.workoutExercise.id!, { weightKg: 57.5, reps: 8 });
+
+    //    - Log 2 sets on template-loaded ex5
+    await db.sets.update(addedEx5.sets[0].id!, { weightKg: 20, reps: 15 });
+    await db.sets.update(addedEx5.sets[1].id!, { weightKg: 22.5, reps: 12 });
+
+    //    - Leave template-loaded ex6 at 0 reps (skipped at the gym; should be pruned cleanly on finish)
+    await updateActiveWorkoutNote(workoutId, 'Continued after accidental finish and crushed it');
+
+    // 6. Actually finish the workout
+    await finishWorkout(workoutId);
+
+    // Verify only 1 workout exists for this session (plus the prior workout)
+    expect(await db.workouts.where('endedAt').equals(0).count()).toBe(0);
+    const finalWorkout = (await db.workouts.get(workoutId))!;
+    expect(finalWorkout.startedAt).toBe(initialStartedAt);
+    expect(finalWorkout.endedAt).toBeGreaterThan(initialStartedAt);
+    expect(finalWorkout.note).toBe('Continued after accidental finish and crushed it');
+
+    // Verify History / WorkoutEditor load returns exact 5 completed exercises & 13 completed sets in order
+    const loaded = await loadWorkoutForEdit(workoutId);
+    expect(loaded.exercises.map(ex => ex.exerciseId)).toEqual([ex1.id, ex2.id, ex3.id, ex4.id, ex5.id]);
+    expect(loaded.exercises.map(ex => ex.sets.map(s => ({ order: s.order, weightKg: s.weightKg, reps: s.reps })))).toEqual([
+      [
+        { order: 0, weightKg: 70, reps: 10 },
+        { order: 1, weightKg: 72.5, reps: 8 },
+        { order: 2, weightKg: 72.5, reps: 7 },
+      ],
+      [
+        { order: 0, weightKg: 40, reps: 12 },
+        { order: 1, weightKg: 42.5, reps: 10 },
+        { order: 2, weightKg: 42.5, reps: 9 },
+      ],
+      [
+        { order: 0, weightKg: 30, reps: 12 },
+        { order: 1, weightKg: 32.5, reps: 10 },
+      ],
+      [
+        { order: 0, weightKg: 55, reps: 10 },
+        { order: 1, weightKg: 55, reps: 9 },
+        { order: 2, weightKg: 57.5, reps: 8 },
+      ],
+      [
+        { order: 0, weightKg: 20, reps: 15 },
+        { order: 1, weightKg: 22.5, reps: 12 },
+      ],
+    ]);
+
+    // Verify zero order/timestamp corruption
+    expect(await repairOrderIndices()).toEqual({ workoutExercisesUpdated: 0, setsUpdated: 0 });
+
+    // Verify Progress charts, Total Volume, PBs, and Last Time all include every exercise accurately
+    const ex1Sessions = sessionsFromSets(await chartRowsForExercise(ex1.id!));
+    expect(ex1Sessions).toHaveLength(1);
+    expect(ex1Sessions[0]).toMatchObject({ at: initialStartedAt, topWeightKg: 72.5, repsAtTopWeight: 8, sets: 3 });
+
+    const ex4Sessions = sessionsFromSets(await chartRowsForExercise(ex4.id!));
+    expect(ex4Sessions).toHaveLength(2);
+    expect(ex4Sessions[1]).toMatchObject({ at: initialStartedAt, topWeightKg: 57.5, repsAtTopWeight: 8, sets: 3 });
+
+    const allVolumeDays = buildVolumePeriods(await chartRowsForAllExercises(), 'Day');
+    const todayVolume = allVolumeDays[allVolumeDays.length - 1];
+    const expectedVolume =
+      70 * 10 + 72.5 * 8 + 72.5 * 7 +
+      40 * 12 + 42.5 * 10 + 42.5 * 9 +
+      30 * 12 + 32.5 * 10 +
+      55 * 10 + 55 * 9 + 57.5 * 8 +
+      20 * 15 + 22.5 * 12;
+    expect(todayVolume).toMatchObject({
+      workouts: 1,
+      exercises: 5,
+      sets: 13,
+      volumeKg: expectedVolume,
+    });
+
+    const pbs = await personalBests();
+    expect(pbs.find(pb => pb.exercise.id === ex1.id)?.weight).toBe(72.5);
+    expect(pbs.find(pb => pb.exercise.id === ex2.id)?.weight).toBe(42.5);
+    expect(pbs.find(pb => pb.exercise.id === ex3.id)?.weight).toBe(32.5);
+    expect(pbs.find(pb => pb.exercise.id === ex4.id)?.weight).toBe(57.5);
+    expect(pbs.find(pb => pb.exercise.id === ex5.id)?.weight).toBe(22.5);
+    expect(pbs.find(pb => pb.exercise.id === ex6.id)).toBeUndefined();
+
+    // Verify backup round-trip preserves everything identically
+    const backup = await exportBackup();
+    await restoreBackup(backup);
+    const afterRestore = await loadWorkoutForEdit(workoutId);
+    expect(afterRestore.exercises.map(ex => ex.exerciseId)).toEqual([ex1.id, ex2.id, ex3.id, ex4.id, ex5.id]);
+    expect(afterRestore.exercises.reduce((sum, ex) => sum + ex.sets.length, 0)).toBe(13);
   });
 });
