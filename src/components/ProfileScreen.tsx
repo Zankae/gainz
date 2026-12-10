@@ -17,7 +17,7 @@ import {
 
 import { GROUPS } from '../exercise-options';
 import { useExpandedGraph } from '../expanded-graph-context';
-import { buildBodyweightDetail } from '../expanded-graph-math';
+import { buildBodyweightDetail, formatBodyweightPointLabel } from '../expanded-graph-math';
 import ChartDetails, { ChartPointButton, HoldToExpandChart } from './ChartDetails';
 import ExerciseButton from './ExerciseButton';
 import ExerciseEditor from './ExerciseEditor';
@@ -528,7 +528,7 @@ function BodyweightLineChart({ data, theme }: { data: BodyweightEntry[]; theme: 
                   y={PAD.top}
                   width={hitW}
                   height={plotH}
-                  label={`${new Date(d.at).toLocaleDateString()} · ${d.kg.toFixed(2)} kg`}
+                  label={formatBodyweightPointLabel(d)}
                   pressed={pressed}
                   onSelect={() => setSelectedIdx(i)}
                 />
@@ -541,6 +541,7 @@ function BodyweightLineChart({ data, theme }: { data: BodyweightEntry[]; theme: 
       {activeDetail && (
         <ChartDetails
           title={activeDetail.title}
+          subtitle={activeDetail.subtitle}
           onClose={() => setSelectedIdx(null)}
           stats={activeDetail.stats}
         />

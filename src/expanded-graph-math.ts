@@ -250,6 +250,24 @@ export function formatPeriodSubtitle(key: string, period: Period): string | unde
   return undefined;
 }
 
+export function formatPeriodPointLabel(key: string, label: string, period: Period): string {
+  const subtitle = formatPeriodSubtitle(key, period);
+  return subtitle ? `${label} (${subtitle})` : label;
+}
+
+export function formatBodyweightPointLabel(entry: BodyweightEntry): string {
+  const d = new Date(entry.at);
+  const dateLabel = `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+  const weekday = DAYS_LONG[d.getDay()];
+  return `${dateLabel} (${weekday}) · ${entry.kg.toFixed(2)} kg`;
+}
+
+export function formatMonthlyDayPointLabel(day: MonthlyDayDatum): string {
+  const dateLabel = `${day.day} ${MONTHS[day.date.getUTCMonth()]} ${day.date.getUTCFullYear()}`;
+  const weekday = DAYS_LONG[day.date.getUTCDay()];
+  return `${dateLabel} (${weekday}) · ${day.count} workout${day.count !== 1 ? 's' : ''}`;
+}
+
 export function formatPeriodAxisLabel(
   key: string,
   period: Period,
@@ -458,9 +476,7 @@ export function formatChartDetailNotes(
   return sorted.map(entry => {
     const d = getTrainingDate(entry.at);
     const dayKey = calendarDateKey(d);
-    const dateLabel = period === 'Week'
-      ? `${DAYS_SHORT[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
-      : `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
+    const dateLabel = `${DAYS_SHORT[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
     const label = (dayCounts.get(dayKey) ?? 0) > 1
       ? `${dateLabel} · ${formatWorkoutTime(entry.at)}`
       : dateLabel;

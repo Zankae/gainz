@@ -5,22 +5,28 @@ import './WorkoutNote.css';
 
 interface ChartDetailsProps {
   title: string;
+  subtitle?: string;
   stats: { label: string; value: string | number; color?: string }[];
   notes?: ChartDetailNote[];
   onClose: () => void;
 }
 
-export default function ChartDetails({ title, stats, notes, onClose }: ChartDetailsProps) {
+export default function ChartDetails({ title, subtitle, stats, notes, onClose }: ChartDetailsProps) {
   return (
-    <div role="region" aria-label={`${title} details`} style={{
+    <div role="region" aria-label={subtitle ? `${title} (${subtitle}) details` : `${title} details`} style={{
       position: 'fixed', bottom: 72, left: '50%', transform: 'translateX(-50%)',
       maxWidth: 440, width: 'calc(100% - 24px)', maxHeight: '60vh', zIndex: 300,
       padding: '12px 16px', borderRadius: 'var(--radius)', background: 'var(--surface)',
       boxShadow: '0 -4px 20px var(--shadow)', display: 'flex', flexDirection: 'column',
     }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexShrink: 0 }}>
-        <span style={{ fontFamily: 'var(--font-display)', fontSize: 16, fontWeight: 700 }}>{title}</span>
-        <button aria-label="Close chart details" onClick={onClose} style={{ fontSize: 16, color: 'var(--muted)' }}>✕</button>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 8, flexShrink: 0 }}>
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontFamily: 'var(--font-display)', fontSize: 16, fontWeight: 700, lineHeight: 1.2 }}>{title}</div>
+          {subtitle && (
+            <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2, lineHeight: 1.2 }}>{subtitle}</div>
+          )}
+        </div>
+        <button aria-label="Close chart details" onClick={onClose} style={{ fontSize: 16, color: 'var(--muted)', flexShrink: 0 }}>✕</button>
       </div>
       <dl style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4, fontSize: 13, flexShrink: 0 }}>
         {stats.map(({ label, value, color }) => (

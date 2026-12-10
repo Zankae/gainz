@@ -7,7 +7,7 @@ import {
 } from '../gainz-candles';
 import { useTheme } from '../theme';
 import { useExpandedGraph } from '../expanded-graph-context';
-import { formatChartDetailNotes } from '../expanded-graph-math';
+import { formatChartDetailNotes, formatPeriodPointLabel, formatPeriodSubtitle } from '../expanded-graph-math';
 import ChartDetails, { ChartPointButton, HoldToExpandChart } from './ChartDetails';
 
 interface CandlestickChartProps { exercise: Exercise; }
@@ -209,7 +209,7 @@ export default function CandlestickChart({ exercise }: CandlestickChartProps) {
                 )}
                 <rect x={bx} y={body.y} width={layout.candleW} height={body.h} fill={color} rx={2} />
                 <ChartPointButton x={cx - hitWidth / 2} y={hitTop} width={hitWidth} height={hitBottom - hitTop}
-                  label={c.full} pressed={selectedCandle?.key === c.key} onSelect={() => setSelectedCandle(c)} />
+                  label={formatPeriodPointLabel(c.key, c.full, period)} pressed={selectedCandle?.key === c.key} onSelect={() => setSelectedCandle(c)} />
                 {/* X label */}
                 {i % layout.labelEvery === 0 && (
                   <text x={cx} y={CHART_TOTAL_H - 2} textAnchor="middle" fill={colors.muted} fontSize="10">
@@ -225,6 +225,7 @@ export default function CandlestickChart({ exercise }: CandlestickChartProps) {
       {selectedCandle && (
         <ChartDetails
           title={selectedCandle.full}
+          subtitle={formatPeriodSubtitle(selectedCandle.key, period)}
           onClose={() => setSelectedCandle(null)}
           stats={[
             { label: 'Open', value: selectedCandle.o.toFixed(decimals) },

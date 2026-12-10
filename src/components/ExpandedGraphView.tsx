@@ -28,8 +28,11 @@ import {
   clampViewport,
   clientToLocal,
   formatBodyweightAxisLabel,
+  formatBodyweightPointLabel,
   formatMonthlyDayAxisLabel,
+  formatMonthlyDayPointLabel,
   formatPeriodAxisLabel,
+  formatPeriodPointLabel,
   getMinSpan,
   indexFromLocalX,
   initialViewport,
@@ -787,7 +790,7 @@ export default function ExpandedGraphView({
                     y={plotTop}
                     width={hitW}
                     height={plotHeight}
-                    label={c.full}
+                    label={formatPeriodPointLabel(c.key, c.full, period)}
                     pressed={isSel}
                     onSelect={() => setSelectedIndex(idx)}
                   />
@@ -914,7 +917,7 @@ export default function ExpandedGraphView({
                     y={plotTop}
                     width={hitW}
                     height={plotHeight}
-                    label={`${d.label} · ${Math.round(d.volumeKg)} kg`}
+                    label={`${formatPeriodPointLabel(d.key, d.label, period)} · ${Math.round(d.volumeKg)} kg`}
                     pressed={isSel}
                     onSelect={() => setSelectedIndex(idx)}
                   />
@@ -1070,7 +1073,7 @@ export default function ExpandedGraphView({
                     y={plotTop}
                     width={hitW}
                     height={plotHeight}
-                    label={`${new Date(d.at).toLocaleDateString()} · ${d.kg.toFixed(2)} kg`}
+                    label={formatBodyweightPointLabel(d)}
                     pressed={isSel}
                     onSelect={() => setSelectedIndex(idx)}
                   />
@@ -1189,7 +1192,7 @@ export default function ExpandedGraphView({
                   y={plotTop}
                   width={hitW}
                   height={plotHeight}
-                  label={`${d.key} · ${d.count} workout${d.count !== 1 ? 's' : ''}`}
+                  label={formatMonthlyDayPointLabel(d)}
                   pressed={isSel}
                   onSelect={() => setSelectedIndex(idx)}
                 />

@@ -3,7 +3,7 @@ import { db, chartRowsForAllExercises, chartRowsForExercise, type ChartSetRow, t
 import { buildVolumePeriods, type VolumePeriod } from '../gainz-volume';
 import { useTheme } from '../theme';
 import { useExpandedGraph } from '../expanded-graph-context';
-import { formatChartDetailNotes } from '../expanded-graph-math';
+import { formatChartDetailNotes, formatPeriodPointLabel, formatPeriodSubtitle } from '../expanded-graph-math';
 import CandlestickChart from './CandlestickChart';
 import ChartDetails, { ChartPointButton, HoldToExpandChart } from './ChartDetails';
 import type { Period } from '../gainz-candles';
@@ -234,7 +234,7 @@ function VolumeBarChart({
                 <rect x={cx - barW / 2} y={baseY - barH} width={barW} height={barH}
                   fill={colors.accent} rx={2} opacity={pressed ? 1 : 0.8} />
                 <ChartPointButton x={cx - hitWidth / 2} y={baseY - hitHeight} width={hitWidth} height={hitHeight}
-                  label={`${d.label} · ${volumeFormat.format(d.volumeKg)} kg`} pressed={pressed} onSelect={() => setSelected(d)} />
+                  label={`${formatPeriodPointLabel(d.key, d.label, period)} · ${volumeFormat.format(d.volumeKg)} kg`} pressed={pressed} onSelect={() => setSelected(d)} />
               </g>
             );
           })}
@@ -251,6 +251,7 @@ function VolumeBarChart({
       {selected && (
         <ChartDetails
           title={selected.label}
+          subtitle={formatPeriodSubtitle(selected.key, period)}
           onClose={() => setSelected(null)}
           stats={[
             { label: 'Total volume', value: `${volumeFormat.format(selected.volumeKg)} kg` },

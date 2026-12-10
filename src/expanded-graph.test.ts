@@ -1,6 +1,9 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { buildCandles, isoWeek, type Session } from './gainz-candles';
 import { buildVolumePeriods } from './gainz-volume';
+import ChartDetails from './components/ChartDetails';
 import {
   buildBodyweightDetail,
   buildCandleDetail,
@@ -10,9 +13,12 @@ import {
   clampViewport,
   clientToLocal,
   formatBodyweightAxisLabel,
+  formatBodyweightPointLabel,
   formatChartDetailNotes,
   formatMonthlyDayAxisLabel,
+  formatMonthlyDayPointLabel,
   formatPeriodAxisLabel,
+  formatPeriodPointLabel,
   formatPeriodSubtitle,
   indexFromLocalX,
   initialViewport,
@@ -305,7 +311,11 @@ describe('scales and detail sidebar builders', () => {
     ]);
     const [monthVol] = buildVolumePeriods(rows, 'Month');
     expect(buildVolumeDetail(monthVol, null, 'Month', true).notes).toEqual([
-      { label: '9 Nov', text: 'Felt dialed in' },
+      { label: 'Mon 9 Nov', text: 'Felt dialed in' },
+    ]);
+    const [yearVol] = buildVolumePeriods(rows, 'Year');
+    expect(buildVolumeDetail(yearVol, null, 'Year', true).notes).toEqual([
+      { label: 'Mon 9 Nov', text: 'Felt dialed in' },
     ]);
 
     // Monthly workout chart details include single and multi-session workout notes
@@ -337,5 +347,50 @@ describe('scales and detail sidebar builders', () => {
       { text: 'Great leg pump' },
     ]);
     expect(buildMonthlyDayDetail(series[0], 3).notes).toBeUndefined();
+  });
+
+  it('includes weekdays in point labels and renders subtitles in ChartDetails', () => {
+    expect(formatPeriodSubtitle('2026-12-05', 'Day')).toBe('Saturday');
+    expect(formatPeriodSubtitle('2026-12-08', 'Day')).toBe('Tuesday');
+    expect(formatPeriodSubtitle('2026-12', 'Month')).toBeUndefined();
+    expect(formatPeriodSubtitle('2026', 'Year')).toBeUndefined();
+
+    expect(formatPeriodPointLabel('2026-12-05', '5 Dec 2026', 'Day')).toBe('5 Dec 2026 (Saturday)');
+    expect(formatPeriodPointLabel('2026-W46', 'Week 46, 2026', 'Week')).toBe('Week 46, 2026 (9–15 Nov 2026)');
+    expect(formatPeriodPointLabel('2026-12', 'Dec 2026', 'Month')).toBe('Dec 2026');
+
+    const bwEntry: BodyweightEntry = { id: 1, at: new Date(2026, 11, 5, 8, 30).getTime(), kg: 79.25 };
+    expect(formatBodyweightPointLabel(bwEntry)).toBe('5 Dec 2026 (Saturday) · 79.25 kg');
+
+    const series = buildMonthlyDaySeries('2026-12-05', [
+      {
+        id: 1,
+        startedAt: Date.parse('2026-12-05T14:00:00+01:00'),
+        endedAt: Date.parse('2026-12-05T15:00:00+01:00'),
+      },
+    ]);
+    expect(formatMonthlyDayPointLabel(series[4])).toBe('5 Dec 2026 (Saturday) · 1 workout');
+    expect(formatMonthlyDayPointLabel(series[0])).toBe('1 Dec 2026 (Tuesday) · 0 workouts');
+
+    const htmlWithSubtitle = renderToStaticMarkup(
+      createElement(ChartDetails, {
+        title: '5 Dec 2026',
+        subtitle: 'Saturday',
+        stats: [{ label: 'Total volume', value: '4,200 kg' }],
+        onClose: () => {},
+      }),
+    );
+    expect(htmlWithSubtitle).toContain('5 Dec 2026');
+    expect(htmlWithSubtitle).toContain('Saturday');
+    expect(htmlWithSubtitle).toContain('aria-label="5 Dec 2026 (Saturday) details"');
+
+    const htmlWithoutSubtitle = renderToStaticMarkup(
+      createElement(ChartDetails, {
+        title: 'Dec 2026',
+        stats: [{ label: 'Total volume', value: '12,000 kg' }],
+        onClose: () => {},
+      }),
+    );
+    expect(htmlWithoutSubtitle).toContain('aria-label="Dec 2026 details"');
   });
 });
