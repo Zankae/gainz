@@ -521,6 +521,57 @@ export async function removeExerciseFromWorkout(workoutExerciseId: number): Prom
   });
 }
 
+/**
+ * Persist a new display order for exercises in an active workout.
+ * Assigns strictly contiguous `order` values (0..n-1) inside a single transaction,
+ * preserving any exercises not listed in `orderedWorkoutExerciseIds` at the end
+ * in their existing order. Never modifies finished workouts or other workouts.
+ */
+export async function reorderWorkoutExercises(
+  workoutId: number,
+  orderedWorkoutExerciseIds: ReadonlyArray<number>,
+): Promise<WorkoutExercise[]> {
+  return db.transaction('rw', db.workouts, db.workoutExercises, async () => {
+    const workout = await db.workouts.get(workoutId);
+    if (!workout || workout.endedAt !== 0) {
+      throw new Error('Workout is no longer active');
+    }
+
+    const existing = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
+      .sort(compareByOrderThenId);
+    const byId = new Map<number, WorkoutExercise>();
+    for (const row of existing) {
+      if (row.id !== undefined) byId.set(row.id, row);
+    }
+
+    const ordered: WorkoutExercise[] = [];
+    for (const id of orderedWorkoutExerciseIds) {
+      const row = byId.get(id);
+      if (!row) continue;
+      ordered.push(row);
+      byId.delete(id);
+    }
+    for (const row of existing) {
+      if (row.id !== undefined && byId.has(row.id)) {
+        ordered.push(row);
+        byId.delete(row.id);
+      }
+    }
+
+    const changed: WorkoutExercise[] = [];
+    const normalized = ordered.map((row, order) => {
+      if (row.order === order) return row;
+      const updated = { ...row, order };
+      changed.push(updated);
+      return updated;
+    });
+    if (changed.length) {
+      await db.workoutExercises.bulkPut(changed);
+    }
+    return normalized;
+  });
+}
+
 /** Append a set to an active workout exercise using max(order)+1 and monotonic performedAt. */
 export async function addSetToWorkoutExercise(
   workoutExerciseId: number,

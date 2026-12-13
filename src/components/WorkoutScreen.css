@@ -1,0 +1,68 @@
+/* Exercise card header and reorder controls on the Workout tab */
+
+.workout-exercise-card {
+  margin: 0 12px 12px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.workout-exercise-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px 8px;
+}
+
+.workout-exercise-number {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 17px;
+}
+
+.workout-exercise-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.workout-exercise-title h3 {
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.workout-exercise-title p {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+.workout-exercise-remove {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  font-size: 18px;
+  color: var(--loss);
+}
+
+.workout-exercise-tools {
+  display: flex;
+  gap: 6px;
+  padding: 2px 14px 10px;
+}
+
+.workout-exercise-tools button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+}

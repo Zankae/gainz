@@ -16,6 +16,7 @@ import {
   lastPerformance,
   normalizeWorkoutNote,
   personalBests,
+  reorderWorkoutExercises,
   repairOrderIndices,
   restoreBackup,
   saveDraftWorkout,
@@ -32,6 +33,7 @@ import {
   deleteFinishedWorkout,
   formatActiveWorkoutSets,
   loadWorkoutForEdit,
+  moveExerciseInList,
   resolveEditedWorkoutTimes,
   saveEditedWorkout,
   stockholmDateTimeToEpoch,
@@ -878,3 +880,84 @@ describe('continuing finished workouts', () => {
     expect(afterRestore.exercises.reduce((sum, ex) => sum + ex.sets.length, 0)).toBe(13);
   });
 });
+
+describe('reordering exercises in current workout', () => {
+  it('moves items up and down without mutating input and no-ops at boundaries', () => {
+    const items = ['A', 'B', 'C'];
+    expect(moveExerciseInList(items, 1, -1)).toEqual(['B', 'A', 'C']);
+    expect(moveExerciseInList(items, 1, 1)).toEqual(['A', 'C', 'B']);
+    expect(moveExerciseInList(items, 0, -1)).toEqual(['A', 'B', 'C']);
+    expect(moveExerciseInList(items, 2, 1)).toEqual(['A', 'B', 'C']);
+    expect(moveExerciseInList(items, -1, 1)).toEqual(['A', 'B', 'C']);
+    expect(moveExerciseInList(['Only'], 0, -1)).toEqual(['Only']);
+    expect(moveExerciseInList(['Only'], 0, 1)).toEqual(['Only']);
+    expect(items).toEqual(['A', 'B', 'C']);
+  });
+
+  it('preserves reordered exercises across draft -> start -> active reorder -> finish -> continue -> reorder -> finish -> backup', async () => {
+    await seedIfEmpty();
+    const [ex1, ex2, ex3, ex4] = await db.exercises.limit(4).toArray();
+
+    // 1. Draft workout: reorder [ex1, ex2, ex3] -> move ex3 up -> [ex1, ex3, ex2]
+    const initialDraft = [
+      { exerciseId: ex1.id!, sets: [{ weightKg: 60, reps: 10 }] },
+      { exerciseId: ex2.id!, sets: [{ weightKg: 40, reps: 12 }] },
+      { exerciseId: ex3.id!, sets: [{ weightKg: 25, reps: 15 }] },
+    ];
+    const reorderedDraft = moveExerciseInList(initialDraft, 2, -1);
+    await saveDraftWorkout({ exercises: reorderedDraft, note: 'Adjusted exercise order' });
+
+    const loadedDraft = await getDraftWorkout();
+    expect(loadedDraft?.exercises.map(ex => ex.exerciseId)).toEqual([ex1.id, ex3.id, ex2.id]);
+    expect(loadedDraft?.note).toBe('Adjusted exercise order');
+
+    // 2. Start workout — inherits exact draft order
+    const workoutId = await startWorkout();
+    let wes = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
+      .sort((a, b) => a.order - b.order);
+    expect(wes.map(we => we.exerciseId)).toEqual([ex1.id, ex3.id, ex2.id]);
+
+    // 3. While active, add ex4 (initially unlogged), then move ex2 up to top: [ex2, ex1, ex3, ex4]
+    const added4 = await addExerciseToWorkout(workoutId, ex4.id!);
+    wes = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
+      .sort((a, b) => a.order - b.order);
+    const step1 = moveExerciseInList(wes, 2, -1); // [ex1, ex2, ex3, ex4]
+    await reorderWorkoutExercises(workoutId, step1.map(we => we.id!));
+    const step2 = moveExerciseInList(step1, 1, -1); // [ex2, ex1, ex3, ex4]
+    await reorderWorkoutExercises(workoutId, step2.map(we => we.id!));
+
+    // Finish workout — unlogged ex4 is pruned, remaining order [ex2, ex1, ex3] is preserved and contiguous
+    await finishWorkout(workoutId);
+    const afterFirstFinish = await loadWorkoutForEdit(workoutId);
+    expect(afterFirstFinish.exercises.map(ex => ex.exerciseId)).toEqual([ex2.id, ex1.id, ex3.id]);
+    expect(await repairOrderIndices()).toEqual({ workoutExercisesUpdated: 0, setsUpdated: 0 });
+
+    // 4. Continue workout, add ex4 with real reps, move it to position 2: [ex2, ex4, ex1, ex3]
+    await continueFinishedWorkout(workoutId);
+    const resumedEx4 = await addExerciseToWorkout(workoutId, ex4.id!);
+    await db.sets.update(resumedEx4.initialSet.id!, { weightKg: 15, reps: 12 });
+    const resumedWes = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
+      .sort((a, b) => a.order - b.order);
+    expect(resumedWes.map(we => we.exerciseId)).toEqual([ex2.id, ex1.id, ex3.id, ex4.id]);
+
+    const movedOnce = moveExerciseInList(resumedWes, 3, -1); // [ex2, ex1, ex4, ex3]
+    const movedTwice = moveExerciseInList(movedOnce, 2, -1); // [ex2, ex4, ex1, ex3]
+    await reorderWorkoutExercises(workoutId, movedTwice.map(we => we.id!));
+
+    await finishWorkout(workoutId);
+
+    const afterSecondFinish = await loadWorkoutForEdit(workoutId);
+    expect(afterSecondFinish.exercises.map(ex => ex.exerciseId)).toEqual([ex2.id, ex4.id, ex1.id, ex3.id]);
+    expect(afterSecondFinish.exercises[1].sets).toHaveLength(1);
+    expect(afterSecondFinish.exercises[1].sets[0]).toMatchObject({ weightKg: 15, reps: 12 });
+    expect(await repairOrderIndices()).toEqual({ workoutExercisesUpdated: 0, setsUpdated: 0 });
+
+    // Backup round-trip keeps reordered order intact
+    const backup = await exportBackup();
+    await restoreBackup(backup);
+    const afterRestore = await loadWorkoutForEdit(workoutId);
+    expect(afterRestore.exercises.map(ex => ex.exerciseId)).toEqual([ex2.id, ex4.id, ex1.id, ex3.id]);
+    expect(added4.workoutExercise.id).toBeDefined();
+  });
+});
+

@@ -9,6 +9,7 @@ import {
   finishWorkout,
   addExerciseToWorkout,
   removeExerciseFromWorkout,
+  reorderWorkoutExercises,
   addSetToWorkoutExercise,
   deleteSetFromWorkout,
   copyLastTimeSets,
@@ -233,6 +234,100 @@ describe('order integrity in active workouts and deletions', () => {
     const copied = await copyLastTimeSets(we.id!, history);
     expectContiguousOrders(copied);
     expect(copied[1].performedAt).toBeGreaterThan(copied[0].performedAt);
+  });
+
+  it('persists reordered workoutExercises contiguously without altering sets or other workouts', async () => {
+    await seedIfEmpty();
+    // Create an existing finished workout that must never be affected
+    await saveDraftWorkout({
+      exercises: [
+        { exerciseId: 1, sets: [{ weightKg: 60, reps: 10 }] },
+        { exerciseId: 2, sets: [{ weightKg: 40, reps: 10 }] },
+      ],
+    });
+    const finishedId = await startWorkout();
+    await finishWorkout(finishedId);
+    const finishedWesBefore = await db.workoutExercises.where('workoutId').equals(finishedId).toArray();
+
+    // Start an active workout with 3 exercises
+    await saveDraftWorkout({
+      exercises: [
+        { exerciseId: 1, sets: [{ weightKg: 50, reps: 10 }, { weightKg: 55, reps: 8 }] },
+        { exerciseId: 2, sets: [{ weightKg: 30, reps: 12 }] },
+        { exerciseId: 3, sets: [{ weightKg: 20, reps: 15 }] },
+      ],
+    });
+    const activeId = await startWorkout();
+    const initialWes = (await db.workoutExercises.where('workoutId').equals(activeId).toArray())
+      .sort((a, b) => a.order - b.order);
+    const setsBefore = await db.sets.where('workoutId').equals(activeId).toArray();
+
+    // Move exercise 3 up twice -> [3, 1, 2]
+    await reorderWorkoutExercises(activeId, [initialWes[0].id!, initialWes[2].id!, initialWes[1].id!]);
+    const reordered = await reorderWorkoutExercises(activeId, [initialWes[2].id!, initialWes[0].id!, initialWes[1].id!]);
+    expect(reordered.map(we => ({ exerciseId: we.exerciseId, order: we.order }))).toEqual([
+      { exerciseId: 3, order: 0 },
+      { exerciseId: 1, order: 1 },
+      { exerciseId: 2, order: 2 },
+    ]);
+
+    // DB rows match, sets are completely unchanged, and repairOrderIndices finds zero issues
+    const storedWes = (await db.workoutExercises.where('workoutId').equals(activeId).toArray())
+      .sort((a, b) => a.order - b.order);
+    expect(storedWes.map(we => ({ id: we.id, exerciseId: we.exerciseId, order: we.order }))).toEqual([
+      { id: initialWes[2].id, exerciseId: 3, order: 0 },
+      { id: initialWes[0].id, exerciseId: 1, order: 1 },
+      { id: initialWes[1].id, exerciseId: 2, order: 2 },
+    ]);
+    expect(await db.sets.where('workoutId').equals(activeId).toArray()).toEqual(setsBefore);
+    expect(await db.workoutExercises.where('workoutId').equals(finishedId).toArray()).toEqual(finishedWesBefore);
+    expect(await repairOrderIndices()).toEqual({ workoutExercisesUpdated: 0, setsUpdated: 0 });
+
+    // Adding a new exercise appends at max(order)+1, and removing keeps remaining reordered order contiguous
+    const added4 = await addExerciseToWorkout(activeId, 4);
+    expect(added4.workoutExercise.order).toBe(3);
+    await removeExerciseFromWorkout(initialWes[0].id!); // remove exercise 1 (currently order 1)
+    const afterDelete = (await db.workoutExercises.where('workoutId').equals(activeId).toArray())
+      .sort((a, b) => a.order - b.order);
+    expect(afterDelete.map(we => ({ exerciseId: we.exerciseId, order: we.order }))).toEqual([
+      { exerciseId: 3, order: 0 },
+      { exerciseId: 2, order: 1 },
+      { exerciseId: 4, order: 2 },
+    ]);
+  });
+
+  it('handles duplicate, foreign, and omitted IDs safely and rejects finished workouts in reorderWorkoutExercises', async () => {
+    await seedIfEmpty();
+    await saveDraftWorkout({
+      exercises: [
+        { exerciseId: 1, sets: [{ weightKg: 40, reps: 10 }] },
+        { exerciseId: 2, sets: [{ weightKg: 30, reps: 10 }] },
+      ],
+    });
+    const finishedId = await startWorkout();
+    await finishWorkout(finishedId);
+    const finishedWes = (await db.workoutExercises.where('workoutId').equals(finishedId).toArray())
+      .sort((a, b) => a.order - b.order);
+
+    await expect(
+      reorderWorkoutExercises(finishedId, [finishedWes[1].id!, finishedWes[0].id!]),
+    ).rejects.toThrow('no longer active');
+    await expect(reorderWorkoutExercises(999999, [1, 2])).rejects.toThrow('no longer active');
+
+    // Active workout with a pre-existing gap (orders 0, 2, 5)
+    const activeId = await db.workouts.add({ startedAt: 1000, endedAt: 0 });
+    const weA = await db.workoutExercises.add({ workoutId: activeId, exerciseId: 1, order: 0 });
+    const weB = await db.workoutExercises.add({ workoutId: activeId, exerciseId: 2, order: 2 });
+    const weC = await db.workoutExercises.add({ workoutId: activeId, exerciseId: 3, order: 5 });
+
+    // Pass duplicate weC, foreign finished weId, unknown ID, and omit weB
+    const result = await reorderWorkoutExercises(activeId, [weC, finishedWes[0].id!, 999999, weC, weA]);
+    expect(result.map(we => ({ id: we.id, exerciseId: we.exerciseId, order: we.order }))).toEqual([
+      { id: weC, exerciseId: 3, order: 0 },
+      { id: weA, exerciseId: 1, order: 1 },
+      { id: weB, exerciseId: 2, order: 2 },
+    ]);
+    expect(await repairOrderIndices()).toEqual({ workoutExercisesUpdated: 0, setsUpdated: 0 });
   });
 });
 

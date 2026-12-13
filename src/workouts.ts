@@ -385,3 +385,14 @@ export function formatActiveWorkoutSets(counts: ActiveWorkoutSetCounts): string 
   }
   return `${totalSets} ${unit}`;
 }
+
+/** Return a new array with the item at `index` swapped with `index + offset`, or unchanged when out of bounds. */
+export function moveExerciseInList<T>(items: ReadonlyArray<T>, index: number, offset: -1 | 1): T[] {
+  const targetIndex = index + offset;
+  if (index < 0 || index >= items.length || targetIndex < 0 || targetIndex >= items.length) {
+    return items.slice();
+  }
+  const result = items.slice();
+  [result[index], result[targetIndex]] = [result[targetIndex], result[index]];
+  return result;
+}

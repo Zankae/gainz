@@ -3,6 +3,7 @@ import {
   db,
   addExerciseToWorkout,
   removeExerciseFromWorkout,
+  reorderWorkoutExercises,
   addSetToWorkoutExercise,
   deleteSetFromWorkout,
   copyLastTimeSets,
@@ -29,8 +30,9 @@ import ConfirmDialog from './ConfirmDialog';
 import { formatTrainingDate, formatWorkoutTime } from '../training-day';
 import { ensureRoutineTemplates } from '../routine-templates';
 import { applyTemplateToActiveWorkout, mergeTemplateIntoDraftExercises, templateExercises } from '../templates';
-import { countWorkoutSets, formatActiveWorkoutSets } from '../workouts';
+import { countWorkoutSets, formatActiveWorkoutSets, moveExerciseInList } from '../workouts';
 import './WorkoutNote.css';
+import './WorkoutScreen.css';
 
 interface LocalSet {
   id?: number;
@@ -39,6 +41,7 @@ interface LocalSet {
 }
 
 interface LocalExercise {
+  localKey: string;
   exerciseId: number;
   exercise: Exercise;
   weId?: number;  // workoutExerciseId for direct DB access
@@ -70,8 +73,18 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
   const noteRef = useRef('');
   const exercisesRef = useRef<LocalExercise[]>([]);
   exercisesRef.current = exercises;
+  const nextLocalKeyRef = useRef(0);
   const applyingTemplateRef = useRef(false);
   const noteTextareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const makeLocalKey = () => `ex-${++nextLocalKeyRef.current}`;
+
+  const updateExercisesState = (updater: (current: LocalExercise[]) => LocalExercise[]): LocalExercise[] => {
+    const next = updater(exercisesRef.current);
+    exercisesRef.current = next;
+    setExercises(next);
+    return next;
+  };
 
   // --- Load state on mount ---
   useEffect(() => {
@@ -135,6 +148,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
       const last = await lastPerformance(we.exerciseId, workoutId);
       loaded.push({
+        localKey: we.id !== undefined ? `we-${we.id}` : makeLocalKey(),
         exerciseId: we.exerciseId,
         exercise,
         weId: we.id,
@@ -143,6 +157,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         lastTimeLoading: false,
       });
     }
+    exercisesRef.current = loaded;
     setExercises(loaded);
   };
 
@@ -153,6 +168,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
       if (!exercise) continue;
       const last = await lastPerformance(de.exerciseId);
       loaded.push({
+        localKey: makeLocalKey(),
         exerciseId: de.exerciseId,
         exercise,
         sets: de.sets.map(s => ({ weightKg: s.weightKg, reps: s.reps })),
@@ -160,6 +176,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         lastTimeLoading: false,
       });
     }
+    exercisesRef.current = loaded;
     setExercises(loaded);
   };
 
@@ -194,6 +211,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
   const addExercise = async (exercise: Exercise) => {
     const last = await lastPerformance(exercise.id!, workout?.id);
     const newEx: LocalExercise = {
+      localKey: makeLocalKey(),
       exerciseId: exercise.id!,
       exercise,
       sets: [{ weightKg: 0, reps: 0 }],
@@ -206,10 +224,10 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
       const { workoutExercise, initialSet } = await addExerciseToWorkout(workout.id!, exercise.id!);
       newEx.sets[0].id = initialSet.id;
       newEx.weId = workoutExercise.id;
-      setExercises(current => [...current, newEx]);
+      if (workoutExercise.id !== undefined) newEx.localKey = `we-${workoutExercise.id}`;
+      updateExercisesState(current => [...current, newEx]);
     } else {
-      const newExs = [...exercises, newEx];
-      setExercises(newExs);
+      const newExs = updateExercisesState(current => [...current, newEx]);
       await persistDraftIfNeeded(newExs);
     }
 
@@ -238,6 +256,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         for (const item of added) {
           const last = await lastPerformance(item.exercise.id!, workout.id);
           newLocal.push({
+            localKey: item.workoutExercise.id !== undefined ? `we-${item.workoutExercise.id}` : makeLocalKey(),
             exerciseId: item.exercise.id!,
             exercise: item.exercise,
             weId: item.workoutExercise.id,
@@ -247,7 +266,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
           });
         }
         if (newLocal.length > 0) {
-          setExercises(current => {
+          updateExercisesState(current => {
             const existingIds = new Set(current.map(ex => ex.exerciseId));
             const fresh = newLocal.filter(item => !existingIds.has(item.exerciseId));
             return fresh.length ? [...current, ...fresh] : current;
@@ -266,6 +285,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
           if (!exercise) continue;
           const last = await lastPerformance(item.exerciseId);
           newLocal.push({
+            localKey: makeLocalKey(),
             exerciseId: item.exerciseId,
             exercise,
             sets: item.sets.map(s => ({ weightKg: s.weightKg, reps: s.reps })),
@@ -277,8 +297,11 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
           const existingIds = new Set(exercisesRef.current.map(ex => ex.exerciseId));
           const fresh = newLocal.filter(item => !existingIds.has(item.exerciseId));
           if (fresh.length > 0) {
-            const merged = [...exercisesRef.current, ...fresh];
-            setExercises(merged);
+            const merged = updateExercisesState(current => {
+              const ids = new Set(current.map(ex => ex.exerciseId));
+              const toAppend = fresh.filter(item => !ids.has(item.exerciseId));
+              return toAppend.length ? [...current, ...toAppend] : current;
+            });
             await persistDraftIfNeeded(merged);
           }
         }
@@ -304,8 +327,41 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
     }
   };
 
+  const moveExercise = async (localKey: string, offset: -1 | 1) => {
+    const current = exercisesRef.current;
+    const index = current.findIndex(ex => ex.localKey === localKey);
+    if (index === -1) return;
+    const targetIndex = index + offset;
+    if (targetIndex < 0 || targetIndex >= current.length) return;
+
+    const reordered = moveExerciseInList(current, index, offset);
+    exercisesRef.current = reordered;
+    setExercises(reordered);
+
+    if (workout && workout.endedAt === 0 && workout.id !== undefined) {
+      const workoutId = workout.id;
+      const orderedWeIds = reordered
+        .map(ex => ex.weId)
+        .filter((id): id is number => id !== undefined);
+      try {
+        await reorderWorkoutExercises(workoutId, orderedWeIds);
+      } catch (err) {
+        await loadWorkoutExercises(workoutId);
+        setConfirm({
+          title: 'Could not reorder exercises',
+          message: err instanceof Error ? err.message : 'Please try again.',
+          confirmLabel: 'OK',
+          destructive: false,
+          onConfirm: () => setConfirm(null),
+        });
+      }
+    } else {
+      await persistDraftIfNeeded(reordered);
+    }
+  };
+
   const removeExercise = (index: number) => {
-    const target = exercises[index];
+    const target = exercisesRef.current[index];
     if (!target) return;
     setConfirm({
       title: 'Remove Exercise',
@@ -317,11 +373,10 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         // If active workout, delete from DB and re-index remaining sibling exercises
         if (workout && target.weId !== undefined) {
           const removedWeId = target.weId;
-          setExercises(current => current.filter(ex => ex.weId !== removedWeId));
+          updateExercisesState(current => current.filter(ex => ex.weId !== removedWeId));
           await removeExerciseFromWorkout(removedWeId);
         } else {
-          const newExs = exercises.filter((_, i) => i !== index);
-          setExercises(newExs);
+          const newExs = updateExercisesState(current => current.filter(ex => ex.localKey !== target.localKey));
           await persistDraftIfNeeded(newExs);
         }
       },
@@ -329,7 +384,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
   };
 
   const updateSet = async (exIndex: number, setIndex: number, field: 'weightKg' | 'reps', value: number) => {
-    const targetEx = exercises[exIndex];
+    const targetEx = exercisesRef.current[exIndex];
     const targetSet = targetEx?.sets[setIndex];
     if (!targetEx || !targetSet) return;
 
@@ -337,25 +392,25 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
     if (workout && targetSet.id !== undefined) {
       const targetWeId = targetEx.weId;
       const setId = targetSet.id;
-      setExercises(current => current.map(ex =>
+      updateExercisesState(current => current.map(ex =>
         ex.weId === targetWeId
           ? { ...ex, sets: ex.sets.map(s => s.id === setId ? { ...s, [field]: value } : s) }
           : ex,
       ));
       await db.sets.update(setId, { [field]: value });
     } else {
-      const newExs = exercises.map((ex, i) =>
-        i === exIndex
+      const targetKey = targetEx.localKey;
+      const newExs = updateExercisesState(current => current.map(ex =>
+        ex.localKey === targetKey
           ? { ...ex, sets: ex.sets.map((s, j) => j === setIndex ? { ...s, [field]: value } : s) }
           : ex,
-      );
-      setExercises(newExs);
+      ));
       await persistDraftIfNeeded(newExs);
     }
   };
 
   const addSet = async (exIndex: number) => {
-    const targetEx = exercises[exIndex];
+    const targetEx = exercisesRef.current[exIndex];
     if (!targetEx) return;
     const prevSets = targetEx.sets;
     const lastSet = prevSets[prevSets.length - 1];
@@ -367,22 +422,22 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
       if (weId !== undefined) {
         const added = await addSetToWorkoutExercise(weId, newSet);
         newSet.id = added.id;
-        setExercises(current => current.map(ex =>
+        updateExercisesState(current => current.map(ex =>
           ex.weId === weId ? { ...ex, sets: [...ex.sets, newSet] } : ex,
         ));
       }
       return;
     }
 
-    const newExs = exercises.map((ex, i) =>
-      i === exIndex ? { ...ex, sets: [...ex.sets, newSet] } : ex,
-    );
-    setExercises(newExs);
+    const targetKey = targetEx.localKey;
+    const newExs = updateExercisesState(current => current.map(ex =>
+      ex.localKey === targetKey ? { ...ex, sets: [...ex.sets, newSet] } : ex,
+    ));
     await persistDraftIfNeeded(newExs);
   };
 
   const deleteSet = async (exIndex: number, setIndex: number) => {
-    const ex = exercises[exIndex];
+    const ex = exercisesRef.current[exIndex];
     if (!ex || ex.sets.length <= 1) return; // Must keep at least one set
     const removed = ex.sets[setIndex];
     if (!removed) return;
@@ -390,33 +445,33 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
     if (workout && removed.id !== undefined) {
       const targetWeId = ex.weId;
       const removedId = removed.id;
-      setExercises(current => current.map(item =>
+      updateExercisesState(current => current.map(item =>
         item.weId === targetWeId
           ? { ...item, sets: item.sets.filter(s => s.id !== removedId) }
           : item,
       ));
       await deleteSetFromWorkout(removedId);
     } else if (!workout) {
-      const newExs = exercises.map((item, i) =>
-        i === exIndex ? { ...item, sets: item.sets.filter((_, j) => j !== setIndex) } : item,
-      );
-      setExercises(newExs);
+      const targetKey = ex.localKey;
+      const newExs = updateExercisesState(current => current.map(item =>
+        item.localKey === targetKey ? { ...item, sets: item.sets.filter((_, j) => j !== setIndex) } : item,
+      ));
       await persistDraftIfNeeded(newExs);
     }
   };
 
   const useLastTime = async (exIndex: number) => {
-    const ex = exercises[exIndex];
-    if (!ex.lastTime?.length) return;
+    const ex = exercisesRef.current[exIndex];
+    if (!ex?.lastTime?.length) return;
     try {
       if (workout) {
         if (ex.weId === undefined) return;
         const sets = await copyLastTimeSets(ex.weId, ex.lastTime);
-        setExercises(current => current.map(item => item.weId === ex.weId ? { ...item, sets } : item));
+        updateExercisesState(current => current.map(item => item.weId === ex.weId ? { ...item, sets } : item));
       } else {
+        const targetKey = ex.localKey;
         const sets = ex.lastTime.map(({ weightKg, reps }) => ({ weightKg, reps }));
-        const newExs = exercises.map((item, index) => index === exIndex ? { ...item, sets } : item);
-        setExercises(newExs);
+        const newExs = updateExercisesState(current => current.map(item => item.localKey === targetKey ? { ...item, sets } : item));
         await persistDraftIfNeeded(newExs);
       }
     } catch (err) {
@@ -430,9 +485,10 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
 
   // --- Start workout ---
   const handleStart = async () => {
-    if (exercises.length === 0) return;
+    const current = exercisesRef.current;
+    if (current.length === 0) return;
     // Convert current exercises to draft, then start
-    const draftExercises = exercises.map(e => ({
+    const draftExercises = current.map(e => ({
       exerciseId: e.exerciseId,
       sets: e.sets.map(s => ({ weightKg: s.weightKg, reps: s.reps })),
     }));
@@ -469,6 +525,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         onConfirm: async () => {
           await abandonActiveWorkout(workout.id!);
           setWorkout(null);
+          exercisesRef.current = [];
           setExercises([]);
           noteRef.current = '';
           setNote('');
@@ -487,6 +544,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
       setSummaryData({ startedAt: workout.startedAt, endedAt, setCount: completedSets, note: savedNote });
       setShowSummary(true);
       setWorkout(null);
+      exercisesRef.current = [];
       setExercises([]);
       noteRef.current = '';
       setNote('');
@@ -622,34 +680,48 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
       {/* Exercises */}
       <div style={{ padding: '8px 0' }}>
         {exercises.map((ex, exIndex) => (
-          <div
-            key={ex.weId ?? `${ex.exerciseId}-${exIndex}`}
-            style={{
-              margin: '0 12px 12px',
-              borderRadius: 'var(--radius)',
-              background: 'var(--surface)',
-              overflow: 'hidden',
-            }}
+          <section
+            key={ex.localKey}
+            aria-label={ex.exercise.name}
+            className="workout-exercise-card"
           >
             {/* Exercise header */}
-            <div style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              padding: '12px 14px 8px',
-            }}>
-              <div>
-                <div style={{ fontSize: 15, fontWeight: 600 }}>{ex.exercise.name}</div>
-                <div style={{ fontSize: 11, color: 'var(--muted)', marginTop: 1 }}>
+            <div className="workout-exercise-header">
+              <span className="workout-exercise-number num">{exIndex + 1}</span>
+              <div className="workout-exercise-title">
+                <h3>{ex.exercise.name}</h3>
+                <p>
                   {ex.exercise.group}
                   {ex.exercise.perHand ? ' · kg each' : ' · kg total'}
-                </div>
+                </p>
               </div>
               <button
+                type="button"
+                className="workout-exercise-remove"
+                aria-label={`Remove ${ex.exercise.name}`}
                 onClick={() => removeExercise(exIndex)}
-                style={{ fontSize: 18, color: 'var(--loss)', padding: 4 }}
               >
                 ✕
+              </button>
+            </div>
+
+            {/* Reorder controls */}
+            <div className="workout-exercise-tools">
+              <button
+                type="button"
+                aria-label={`Move ${ex.exercise.name} up`}
+                disabled={exIndex === 0}
+                onClick={() => void moveExercise(ex.localKey, -1)}
+              >
+                ↑ Up
+              </button>
+              <button
+                type="button"
+                aria-label={`Move ${ex.exercise.name} down`}
+                disabled={exIndex === exercises.length - 1}
+                onClick={() => void moveExercise(ex.localKey, 1)}
+              >
+                ↓ Down
               </button>
             </div>
 
@@ -700,6 +772,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
                   onChange={(v) => updateSet(exIndex, setIndex, 'reps', v)}
                 />
                 <button
+                  type="button"
                   onClick={() => deleteSet(exIndex, setIndex)}
                   disabled={ex.sets.length <= 1}
                   style={{
@@ -722,6 +795,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
               borderTop: '1px solid var(--border)',
             }}>
               <button
+                type="button"
                 onClick={() => addSet(exIndex)}
                 style={{
                   flex: 1,
@@ -736,6 +810,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
                 + Add Set
               </button>
               <button
+                type="button"
                 onClick={() => useLastTime(exIndex)}
                 disabled={!ex.lastTime?.length}
                 style={{
@@ -751,7 +826,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
                 Use Last Time
               </button>
             </div>
-          </div>
+          </section>
         ))}
       </div>
 
@@ -811,7 +886,7 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
           open={showPicker}
           onClose={() => setShowPicker(false)}
           onSelect={addExercise}
-          onExerciseUpdated={exercise => setExercises(current => current.map(item =>
+          onExerciseUpdated={exercise => updateExercisesState(current => current.map(item =>
             item.exerciseId === exercise.id ? { ...item, exercise } : item,
           ))}
           selectedIds={new Set(exercises.map(e => e.exerciseId))}
