@@ -1,0 +1,815 @@
+.goals-dialog {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+}
+
+.goals-dialog::backdrop {
+  background: rgba(0, 0, 0, .6);
+}
+
+.goals-layout {
+  max-width: 520px;
+  height: 100%;
+  margin: 0 auto;
+  padding-top: env(safe-area-inset-top, 0px);
+  display: flex;
+  flex-direction: column;
+}
+
+.goals-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  flex-shrink: 0;
+}
+
+.goals-header h2 {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: .02em;
+  line-height: 1.05;
+}
+
+.goals-header-sub {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.goals-close-btn {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.goals-close-btn:active {
+  background: var(--surface-2);
+}
+
+.goals-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 16px calc(28px + env(safe-area-inset-bottom, 0px));
+}
+
+/* ---- Week Navigator ---- */
+
+.goals-week-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px;
+  margin-bottom: 12px;
+}
+
+.goals-nav-arrow {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 120ms ease;
+}
+
+.goals-nav-arrow:hover:not(:disabled) {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.goals-week-center {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.goals-week-heading {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  line-height: 1.1;
+}
+
+.goals-week-range {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.goals-today-btn {
+  margin-top: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ---- Hero Summary & 8-Week Trend ---- */
+
+.goals-summary-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 14px;
+  margin-bottom: 12px;
+}
+
+.goals-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.goals-kpi {
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.goals-kpi-val {
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 1.05;
+}
+
+.goals-kpi-val--gain {
+  color: var(--gain);
+}
+
+.goals-kpi-val--accent {
+  color: var(--accent);
+}
+
+.goals-kpi-denom {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.goals-kpi-label {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 3px;
+}
+
+.goals-trend-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.goals-trend-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.goals-trend-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+  color: var(--muted);
+}
+
+.goals-trend-hint {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.goals-trend-bars {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  align-items: end;
+}
+
+.goals-trend-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 2px;
+  border-radius: 8px;
+  transition: background-color 120ms ease;
+}
+
+.goals-trend-col:hover {
+  background: var(--surface-2);
+}
+
+.goals-trend-col--active {
+  background: var(--accent-dim);
+}
+
+.goals-trend-count {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.goals-trend-col--active .goals-trend-count {
+  color: var(--accent);
+}
+
+.goals-trend-bar-wrap {
+  width: 100%;
+  height: 46px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.goals-trend-bar {
+  width: 72%;
+  max-width: 24px;
+  border-radius: 4px 4px 2px 2px;
+  background: var(--border);
+  transition: height 180ms ease, background-color 150ms ease;
+}
+
+.goals-trend-bar--has-data {
+  background: var(--muted);
+  opacity: 0.55;
+}
+
+.goals-trend-bar--optimal {
+  background: var(--gain);
+  opacity: 0.8;
+}
+
+.goals-trend-col--active .goals-trend-bar {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.goals-trend-label {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.goals-trend-col--active .goals-trend-label {
+  color: var(--accent);
+}
+
+/* ---- Filters & Legend ---- */
+
+.goals-filter-row {
+  display: flex;
+  gap: 2px;
+  background: var(--surface-2);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  margin-bottom: 10px;
+}
+
+.goals-filter-btn {
+  flex: 1;
+  padding: 7px 6px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.goals-filter-btn--active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.goals-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px 12px;
+  padding: 0 2px;
+  margin-bottom: 12px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.goals-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.goals-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.goals-legend-band {
+  width: 14px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--gain-dim);
+  border-left: 1.5px solid var(--gain);
+  border-right: 1.5px solid var(--gain);
+  flex-shrink: 0;
+}
+
+.goals-empty-banner {
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* ---- Muscle Category Sections ---- */
+
+.goals-category {
+  margin-bottom: 14px;
+}
+
+.goals-category-title {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--muted);
+  margin: 0 0 6px 4px;
+}
+
+.goals-card-list {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.goals-muscle-item + .goals-muscle-item {
+  border-top: 1px solid var(--border);
+}
+
+.goals-muscle-btn {
+  width: 100%;
+  text-align: left;
+  padding: 13px 14px;
+  display: block;
+}
+
+.goals-muscle-btn:active {
+  background: var(--surface-2);
+}
+
+.goals-muscle-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.goals-muscle-name-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.goals-muscle-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.goals-zone-pill {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.goals-zone-pill--untrained {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.goals-zone-pill--maintenance {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.goals-zone-pill--building {
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.goals-zone-pill--optimal {
+  background: var(--gain-dim);
+  color: var(--gain);
+}
+
+.goals-zone-pill--high {
+  background: var(--warn-dim);
+  color: var(--warn);
+}
+
+.goals-zone-pill--over-mrv {
+  background: var(--loss-dim);
+  color: var(--loss);
+}
+
+.goals-muscle-numbers {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.goals-current-sets {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.goals-current-sets--untrained { color: var(--muted); }
+.goals-current-sets--maintenance { color: var(--text); }
+.goals-current-sets--building { color: var(--accent); }
+.goals-current-sets--optimal { color: var(--gain); }
+.goals-current-sets--high { color: var(--warn); }
+.goals-current-sets--over-mrv { color: var(--loss); }
+
+.goals-target-sets {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.goals-chevron {
+  font-size: 11px;
+  color: var(--muted);
+  margin-left: 2px;
+  display: inline-block;
+  transition: transform 150ms ease;
+}
+
+.goals-chevron--open {
+  transform: rotate(180deg);
+}
+
+/* ---- Zone-Aware Progress Meter ---- */
+
+.goals-meter {
+  position: relative;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+.goals-meter-optimal-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--gain-dim);
+  border-left: 1.5px solid var(--gain);
+  border-right: 1.5px solid var(--gain);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.goals-meter-tick {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 1.5px;
+  pointer-events: none;
+}
+
+.goals-meter-tick--mev {
+  background: var(--muted);
+  opacity: 0.55;
+}
+
+.goals-meter-tick--mrv {
+  background: var(--loss);
+  opacity: 0.65;
+}
+
+.goals-meter-fill {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: 999px;
+  transition: width 220ms ease;
+  min-width: 0;
+}
+
+.goals-meter-fill--maintenance { background: var(--muted); }
+.goals-meter-fill--building { background: var(--accent); }
+.goals-meter-fill--optimal { background: var(--gain); }
+.goals-meter-fill--high { background: var(--warn); }
+.goals-meter-fill--over-mrv { background: var(--loss); }
+
+.goals-muscle-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.goals-delta {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.goals-delta--up {
+  color: var(--gain);
+}
+
+.goals-delta--down {
+  color: var(--muted);
+}
+
+/* ---- Expanded Muscle Detail Drawer ---- */
+
+.goals-detail {
+  padding: 12px 14px 14px;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border);
+}
+
+.goals-detail-landmarks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.goals-landmark-chip {
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.goals-landmark-chip strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.goals-landmark-chip--optimal {
+  border-color: var(--gain);
+  background: var(--gain-dim);
+  color: var(--gain);
+}
+
+.goals-landmark-chip--optimal strong {
+  color: var(--gain);
+}
+
+.goals-detail-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--muted);
+  margin: 10px 0 6px;
+}
+
+.goals-exercise-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.goals-exercise-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.goals-exercise-sets {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.goals-exercise-sessions {
+  font-size: 11px;
+  color: var(--muted);
+  margin-left: 5px;
+}
+
+.goals-detail-empty {
+  font-size: 12px;
+  color: var(--muted);
+  font-style: italic;
+}
+
+.goals-sparkline-wrap {
+  background: var(--surface);
+  border-radius: var(--radius-sm);
+  padding: 8px 8px 4px;
+}
+
+.goals-sparkline-bars {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.goals-sparkline-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 0;
+  border-radius: 4px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.goals-sparkline-btn--active {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.goals-rationale {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+/* ---- Full Body Informational Card ---- */
+
+.goals-fullbody-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 13px 14px;
+  margin-bottom: 14px;
+}
+
+.goals-fullbody-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.goals-fullbody-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.goals-fullbody-note {
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+/* ---- Research & Methodology Footer ---- */
+
+.goals-research {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  margin-top: 4px;
+}
+
+.goals-research summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.goals-research summary::-webkit-details-marker {
+  display: none;
+}
+
+.goals-research summary::after {
+  content: '▾';
+  color: var(--muted);
+  font-size: 12px;
+  transition: transform 150ms ease;
+}
+
+.goals-research[open] summary::after {
+  transform: rotate(180deg);
+}
+
+.goals-research-body {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.goals-research-body p {
+  margin-bottom: 10px;
+}
+
+.goals-ref-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.goals-ref-item {
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+
+.goals-ref-cite {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.goals-status-msg {
+  padding: 36px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.goals-status-msg button {
+  color: var(--accent);
+  text-decoration: underline;
+  margin-left: 4px;
+}

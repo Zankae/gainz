@@ -43,6 +43,8 @@ html[data-theme="dark"] {
   --on-gain: #07130B;
   --loss: #F45B69;        /* down / decrease / destructive */
   --loss-dim: #3A1A20;
+  --warn: #F5A623;        /* high volume / caution */
+  --warn-dim: #3A2B12;
   --shadow: rgba(0, 0, 0, .4);
 }
 
@@ -69,6 +71,8 @@ html[data-theme="light"] {
   --on-gain: #FFFFFF;
   --loss: #C42B3C;
   --loss-dim: #F7DDE0;
+  --warn: #A85E04;
+  --warn-dim: #F5E5CC;
   --shadow: rgba(60, 50, 32, .14);
 }
 

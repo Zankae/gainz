@@ -7,6 +7,7 @@ import { useExpandedGraph } from '../expanded-graph-context';
 import { HoldToExpandChart } from './ChartDetails';
 import HoldToEditButton from './ExerciseButton';
 import TemplateEditor from './TemplateEditor';
+import GoalsDialog from './GoalsDialog';
 import './WorkoutNote.css';
 import {
   db, getActiveWorkout, getDraftWorkout, clearDraftWorkout, startWorkout, saveDraftWorkout, personalBests,
@@ -32,6 +33,7 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
   const [bodyweight, setBodyweight] = useState<BodyweightEntry | null>(null);
   const [recentPBs, setRecentPBs] = useState<{ exercise: Exercise; weight: number }[]>([]);
   const [loading, setLoading] = useState(true);
+  const [showGoals, setShowGoals] = useState(false);
 
   // Template / staged draft state
   const [templates, setTemplates] = useState<Template[]>([]);
@@ -202,22 +204,51 @@ export default function HomeScreen({ onNavigate }: { onNavigate?: (tab: 'home' |
   return (
     <div style={{ padding: '20px 16px', paddingBottom: 80 }}>
       {/* Header */}
-      <div style={{ marginBottom: 24 }}>
-        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 32, fontWeight: 800, letterSpacing: '.02em', marginBottom: 4 }}>
-          GAIN<span style={{ color: 'var(--accent)' }}>Z</span>
-        </h1>
-        {recentWorkout && (
-          <div style={{ fontSize: 13, color: 'var(--muted)' }}>
-            Last workout: {lastWorkoutDay} {lastWorkoutDate}
-          </div>
-        )}
-        {recentWorkout?.note && (
-          <div className="workout-note-preview" title={recentWorkout.note}>
-            <span className="workout-note-preview-dot" aria-hidden="true">•</span>
-            {recentWorkout.note}
-          </div>
-        )}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 24 }}>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 32, fontWeight: 800, letterSpacing: '.02em', marginBottom: 4, lineHeight: 1.05 }}>
+            GAIN<span style={{ color: 'var(--accent)' }}>Z</span>
+          </h1>
+          {recentWorkout && (
+            <div style={{ fontSize: 13, color: 'var(--muted)' }}>
+              Last workout: {lastWorkoutDay} {lastWorkoutDate}
+            </div>
+          )}
+          {recentWorkout?.note && (
+            <div className="workout-note-preview" title={recentWorkout.note}>
+              <span className="workout-note-preview-dot" aria-hidden="true">•</span>
+              {recentWorkout.note}
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          onClick={() => setShowGoals(true)}
+          style={{
+            flexShrink: 0,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            minHeight: 40,
+            padding: '8px 14px',
+            borderRadius: 'var(--radius-sm)',
+            background: 'var(--accent-dim)',
+            color: 'var(--accent)',
+            border: '1px solid var(--border)',
+            fontSize: 14,
+            fontWeight: 600,
+          }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="5" />
+            <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+          </svg>
+          Goals
+        </button>
       </div>
+      {showGoals && <GoalsDialog todayKey={todayKey} onClose={() => setShowGoals(false)} />}
 
       {/* Start / Continue / Load Template */}
       {activeWorkout ? (
