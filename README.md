@@ -23,7 +23,7 @@ Track your workouts, see progress with candlestick charts, and keep all your dat
 - Hold a logged bodyweight to copy it into the entry field, then press LOG to save a new entry. Show all entries lets you reuse an older weight too.
 - Plan your week in Profile → Routine - Splits: fixed Monday–Sunday rows prefilled with your weekly split, plus editable notes, saved automatically offline and included in backups
 - Drag a routine cell’s bottom-right corner to resize it, including compact rest days; cell sizes save automatically too
-- Track weekly hypertrophy set goals per muscle group via the top-right **Goals** button on Home, comparing your completed weekly sets against research-backed MEV/MAV/MRV targets and letting you browse previous weeks
+- Track weekly hypertrophy set goals per muscle group via the top-right **Goals** button on Home, counting direct sets (1×) plus dynamic compound overlap (0.5×) against research-backed MEV/MAV/MRV targets, with clickable and swipeable week history
 - Export and restore all your data as a JSON backup
 - Dark and light themes
 

@@ -77,18 +77,42 @@
   padding: 14px 16px calc(28px + env(safe-area-inset-bottom, 0px));
 }
 
+/* ---- Swipeable Surfaces ---- */
+
+.goals-swipe-area {
+  touch-action: pan-y;
+  cursor: grab;
+  overflow: hidden;
+}
+
+.goals-swipe-area--dragging {
+  cursor: grabbing;
+}
+
+.goals-swipe-track {
+  will-change: transform;
+  transition: transform 160ms ease-out;
+}
+
+.goals-swipe-area--dragging .goals-swipe-track {
+  transition: none;
+}
+
 /* ---- Week Navigator ---- */
 
 .goals-week-nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 8px;
   margin-bottom: 12px;
+}
+
+.goals-week-nav-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .goals-nav-arrow {
@@ -224,13 +248,14 @@
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
   gap: 4px;
-  align-items: end;
+  align-items: stretch;
 }
 
 .goals-trend-col {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
   padding: 6px 2px;
   border-radius: 8px;
@@ -359,6 +384,20 @@
   flex-shrink: 0;
 }
 
+.goals-legend-indirect {
+  width: 14px;
+  height: 8px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--accent),
+    var(--accent) 2px,
+    var(--accent-dim) 2px,
+    var(--accent-dim) 4px
+  );
+  flex-shrink: 0;
+}
+
 .goals-empty-banner {
   background: var(--surface);
   border: 1px dashed var(--border);
@@ -438,11 +477,7 @@
   white-space: nowrap;
 }
 
-.goals-zone-pill--untrained {
-  background: var(--surface-2);
-  color: var(--muted);
-}
-
+.goals-zone-pill--untrained,
 .goals-zone-pill--maintenance {
   background: var(--surface-2);
   color: var(--muted);
@@ -505,7 +540,7 @@
   transform: rotate(180deg);
 }
 
-/* ---- Zone-Aware Progress Meter ---- */
+/* ---- Zone-Aware Progress Meter (Direct + Indirect 0.5x) ---- */
 
 .goals-meter {
   position: relative;
@@ -544,21 +579,43 @@
   opacity: 0.65;
 }
 
-.goals-meter-fill {
+.goals-meter-fill-group {
   position: absolute;
   top: 2px;
   bottom: 2px;
   left: 0;
   border-radius: 999px;
+  overflow: hidden;
+  display: flex;
   transition: width 220ms ease;
-  min-width: 0;
 }
 
-.goals-meter-fill--maintenance { background: var(--muted); }
-.goals-meter-fill--building { background: var(--accent); }
-.goals-meter-fill--optimal { background: var(--gain); }
-.goals-meter-fill--high { background: var(--warn); }
-.goals-meter-fill--over-mrv { background: var(--loss); }
+.goals-meter-direct,
+.goals-meter-indirect {
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.goals-meter-fill-group--maintenance { --zone-color: var(--muted); --zone-dim: var(--surface-2); }
+.goals-meter-fill-group--building { --zone-color: var(--accent); --zone-dim: var(--accent-dim); }
+.goals-meter-fill-group--optimal { --zone-color: var(--gain); --zone-dim: var(--gain-dim); }
+.goals-meter-fill-group--high { --zone-color: var(--warn); --zone-dim: var(--warn-dim); }
+.goals-meter-fill-group--over-mrv { --zone-color: var(--loss); --zone-dim: var(--loss-dim); }
+
+.goals-meter-direct {
+  background: var(--zone-color);
+}
+
+.goals-meter-indirect {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--zone-color),
+    var(--zone-color) 3px,
+    var(--zone-dim) 3px,
+    var(--zone-dim) 6px
+  );
+  opacity: 0.9;
+}
 
 .goals-muscle-meta {
   display: flex;
@@ -622,6 +679,14 @@
   color: var(--gain);
 }
 
+.goals-detail-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 6px;
+}
+
 .goals-detail-section-label {
   font-size: 10px;
   font-weight: 700;
@@ -629,6 +694,10 @@
   letter-spacing: .06em;
   color: var(--muted);
   margin: 10px 0 6px;
+}
+
+.goals-detail-section-head .goals-detail-section-label {
+  margin: 0;
 }
 
 .goals-exercise-list {
@@ -655,6 +724,16 @@
   white-space: nowrap;
 }
 
+.goals-exercise-sets--indirect {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.goals-exercise-sets--indirect strong {
+  color: var(--text);
+  font-size: 14px;
+}
+
 .goals-exercise-sessions {
   font-size: 11px;
   color: var(--muted);
@@ -667,33 +746,118 @@
   font-style: italic;
 }
 
+/* ---- Full-Column Clickable & Swipeable Muscle Sparkline ---- */
+
 .goals-sparkline-wrap {
   background: var(--surface);
   border-radius: var(--radius-sm);
-  padding: 8px 8px 4px;
+  padding: 8px 6px 6px;
 }
 
-.goals-sparkline-bars {
+.goals-sparkline-stage {
+  position: relative;
+}
+
+.goals-sparkline-band {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  background: var(--gain-dim);
+  border-top: 1px dashed var(--gain);
+  border-bottom: 1px dashed var(--gain);
+  opacity: 0.72;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.goals-sparkline-grid {
+  position: relative;
+  z-index: 1;
   display: grid;
   grid-template-columns: repeat(8, minmax(0, 1fr));
-  gap: 4px;
-  margin-top: 2px;
+  gap: 3px;
 }
 
-.goals-sparkline-btn {
+.goals-sparkline-col {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 2px 0;
-  border-radius: 4px;
-  font-size: 10px;
+  gap: 4px;
+  padding: 4px 2px 5px;
+  border-radius: 7px;
   color: var(--muted);
+  transition: background-color 120ms ease;
 }
 
-.goals-sparkline-btn--active {
+.goals-sparkline-col:hover {
+  background: var(--surface-2);
+}
+
+.goals-sparkline-col--active {
+  background: var(--accent-dim);
   color: var(--accent);
+}
+
+.goals-sparkline-bar-slot {
+  width: 100%;
+  height: 64px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.goals-sparkline-bar {
+  width: 68%;
+  max-width: 20px;
+  border-radius: 4px 4px 2px 2px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: var(--border);
+  opacity: 0.75;
+  transition: height 180ms ease;
+}
+
+.goals-sparkline-col--active .goals-sparkline-bar {
+  opacity: 1;
+  box-shadow: 0 0 0 1.25px var(--text);
+}
+
+.goals-sparkline-bar--maintenance { --bar-color: var(--muted); --bar-dim: var(--surface-2); }
+.goals-sparkline-bar--building { --bar-color: var(--accent); --bar-dim: var(--accent-dim); }
+.goals-sparkline-bar--optimal { --bar-color: var(--gain); --bar-dim: var(--gain-dim); }
+.goals-sparkline-bar--high { --bar-color: var(--warn); --bar-dim: var(--warn-dim); }
+.goals-sparkline-bar--over-mrv { --bar-color: var(--loss); --bar-dim: var(--loss-dim); }
+
+.goals-sparkline-seg-direct {
+  width: 100%;
+  background: var(--bar-color);
+  flex-shrink: 0;
+}
+
+.goals-sparkline-seg-indirect {
+  width: 100%;
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--bar-color),
+    var(--bar-color) 2.5px,
+    var(--bar-dim) 2.5px,
+    var(--bar-dim) 5px
+  );
+  flex-shrink: 0;
+}
+
+.goals-sparkline-val {
+  font-size: 11px;
   font-weight: 700;
+  line-height: 1;
+}
+
+.goals-sparkline-wk {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .goals-rationale {
@@ -703,7 +867,7 @@
   color: var(--muted);
 }
 
-/* ---- Full Body Informational Card ---- */
+/* ---- Other Logged Sets Card ---- */
 
 .goals-fullbody-card {
   background: var(--surface);
