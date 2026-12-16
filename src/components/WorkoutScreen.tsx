@@ -6,7 +6,7 @@ import {
   reorderWorkoutExercises,
   addSetToWorkoutExercise,
   deleteSetFromWorkout,
-  copyLastTimeSets,
+  replaceWorkoutExerciseSets,
   getActiveWorkout,
   getDraftWorkout,
   saveDraftWorkout,
@@ -17,6 +17,7 @@ import {
   finishWorkout,
   abandonActiveWorkout,
   lastPerformance,
+  personalBestWeight,
   type Exercise,
   type Workout,
   type SetEntry,
@@ -30,7 +31,13 @@ import ConfirmDialog from './ConfirmDialog';
 import { formatTrainingDate, formatWorkoutTime } from '../training-day';
 import { ensureRoutineTemplates } from '../routine-templates';
 import { applyTemplateToActiveWorkout, mergeTemplateIntoDraftExercises, templateExercises } from '../templates';
-import { countWorkoutSets, formatActiveWorkoutSets, moveExerciseInList } from '../workouts';
+import {
+  buildPersonalBestSet,
+  countWorkoutSets,
+  formatActiveWorkoutSets,
+  moveExerciseInList,
+  PERSONAL_BEST_DEFAULT_REPS,
+} from '../workouts';
 import './WorkoutNote.css';
 import './WorkoutScreen.css';
 
@@ -47,6 +54,7 @@ interface LocalExercise {
   weId?: number;  // workoutExerciseId for direct DB access
   sets: LocalSet[];
   lastTime: SetEntry[] | null;
+  personalBestKg: number | null;
   lastTimeLoading: boolean;
 }
 
@@ -137,6 +145,17 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
     }
   }, [workout]);
 
+  const loadExerciseHistory = async (exerciseId: number, excludeWorkoutId?: number) => {
+    const [last, personalBestKg] = await Promise.all([
+      lastPerformance(exerciseId, excludeWorkoutId),
+      personalBestWeight(exerciseId, excludeWorkoutId),
+    ]);
+    return {
+      lastTime: last.length ? last : null,
+      personalBestKg,
+    };
+  };
+
   const loadWorkoutExercises = async (workoutId: number) => {
     const wes = (await db.workoutExercises.where('workoutId').equals(workoutId).toArray())
       .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
@@ -146,14 +165,15 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
       if (!exercise) continue;
       const sets = (await db.sets.where('workoutExerciseId').equals(we.id!).toArray())
         .sort((a, b) => a.order - b.order || (a.id ?? 0) - (b.id ?? 0));
-      const last = await lastPerformance(we.exerciseId, workoutId);
+      const { lastTime, personalBestKg } = await loadExerciseHistory(we.exerciseId, workoutId);
       loaded.push({
         localKey: we.id !== undefined ? `we-${we.id}` : makeLocalKey(),
         exerciseId: we.exerciseId,
         exercise,
         weId: we.id,
         sets: sets.map(s => ({ id: s.id, weightKg: s.weightKg, reps: s.reps })),
-        lastTime: last.length ? last : null,
+        lastTime,
+        personalBestKg,
         lastTimeLoading: false,
       });
     }
@@ -166,13 +186,14 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
     for (const de of draft.exercises) {
       const exercise = await db.exercises.get(de.exerciseId);
       if (!exercise) continue;
-      const last = await lastPerformance(de.exerciseId);
+      const { lastTime, personalBestKg } = await loadExerciseHistory(de.exerciseId);
       loaded.push({
         localKey: makeLocalKey(),
         exerciseId: de.exerciseId,
         exercise,
         sets: de.sets.map(s => ({ weightKg: s.weightKg, reps: s.reps })),
-        lastTime: last.length ? last : null,
+        lastTime,
+        personalBestKg,
         lastTimeLoading: false,
       });
     }
@@ -209,13 +230,14 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
 
   // --- Exercise operations ---
   const addExercise = async (exercise: Exercise) => {
-    const last = await lastPerformance(exercise.id!, workout?.id);
+    const { lastTime, personalBestKg } = await loadExerciseHistory(exercise.id!, workout?.id);
     const newEx: LocalExercise = {
       localKey: makeLocalKey(),
       exerciseId: exercise.id!,
       exercise,
       sets: [{ weightKg: 0, reps: 0 }],
-      lastTime: last.length ? last : null,
+      lastTime,
+      personalBestKg,
       lastTimeLoading: false,
     };
 
@@ -254,14 +276,15 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         const { added, lastUsedAt } = await applyTemplateToActiveWorkout(workout.id, template);
         const newLocal: LocalExercise[] = [];
         for (const item of added) {
-          const last = await lastPerformance(item.exercise.id!, workout.id);
+          const { lastTime, personalBestKg } = await loadExerciseHistory(item.exercise.id!, workout.id);
           newLocal.push({
             localKey: item.workoutExercise.id !== undefined ? `we-${item.workoutExercise.id}` : makeLocalKey(),
             exerciseId: item.exercise.id!,
             exercise: item.exercise,
             weId: item.workoutExercise.id,
             sets: item.sets.map(s => ({ id: s.id, weightKg: s.weightKg, reps: s.reps })),
-            lastTime: last.length ? last : null,
+            lastTime,
+            personalBestKg,
             lastTimeLoading: false,
           });
         }
@@ -283,13 +306,14 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         for (const item of added) {
           const exercise = await db.exercises.get(item.exerciseId);
           if (!exercise) continue;
-          const last = await lastPerformance(item.exerciseId);
+          const { lastTime, personalBestKg } = await loadExerciseHistory(item.exerciseId);
           newLocal.push({
             localKey: makeLocalKey(),
             exerciseId: item.exerciseId,
             exercise,
             sets: item.sets.map(s => ({ weightKg: s.weightKg, reps: s.reps })),
-            lastTime: last.length ? last : null,
+            lastTime,
+            personalBestKg,
             lastTimeLoading: false,
           });
         }
@@ -460,17 +484,20 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
     }
   };
 
-  const useLastTime = async (exIndex: number) => {
-    const ex = exercisesRef.current[exIndex];
-    if (!ex?.lastTime?.length) return;
+  const applyPresetSets = async (
+    ex: LocalExercise,
+    nextSets: ReadonlyArray<{ weightKg: number; reps: number }>,
+  ) => {
+    if (!nextSets.length) return;
     try {
       if (workout) {
         if (ex.weId === undefined) return;
-        const sets = await copyLastTimeSets(ex.weId, ex.lastTime);
+        const persisted = await replaceWorkoutExerciseSets(ex.weId, nextSets);
+        const sets: LocalSet[] = persisted.map(({ id, weightKg, reps }) => ({ id, weightKg, reps }));
         updateExercisesState(current => current.map(item => item.weId === ex.weId ? { ...item, sets } : item));
       } else {
         const targetKey = ex.localKey;
-        const sets = ex.lastTime.map(({ weightKg, reps }) => ({ weightKg, reps }));
+        const sets: LocalSet[] = nextSets.map(({ weightKg, reps }) => ({ weightKg, reps }));
         const newExs = updateExercisesState(current => current.map(item => item.localKey === targetKey ? { ...item, sets } : item));
         await persistDraftIfNeeded(newExs);
       }
@@ -481,6 +508,18 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
         onConfirm: () => setConfirm(null),
       });
     }
+  };
+
+  const useLastTime = async (exIndex: number) => {
+    const ex = exercisesRef.current[exIndex];
+    if (!ex?.lastTime?.length) return;
+    await applyPresetSets(ex, ex.lastTime);
+  };
+
+  const usePersonalBest = async (exIndex: number) => {
+    const ex = exercisesRef.current[exIndex];
+    if (!ex || ex.personalBestKg === null) return;
+    await applyPresetSets(ex, buildPersonalBestSet(ex.personalBestKg));
   };
 
   // --- Start workout ---
@@ -788,42 +827,41 @@ export default function WorkoutScreen({ autoStart = false, onAutoStartConsumed }
             ))}
 
             {/* Set actions */}
-            <div style={{
-              display: 'flex',
-              gap: 8,
-              padding: '8px 14px 12px',
-              borderTop: '1px solid var(--border)',
-            }}>
+            <div className="workout-exercise-actions">
               <button
                 type="button"
+                className="workout-exercise-action-add"
                 onClick={() => addSet(exIndex)}
-                style={{
-                  flex: 1,
-                  padding: '8px 0',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--accent-dim)',
-                  color: 'var(--accent)',
-                  fontSize: 13,
-                  fontWeight: 600,
-                }}
               >
                 + Add Set
               </button>
               <button
                 type="button"
+                className="workout-exercise-action-preset"
+                aria-label={`Use last time for ${ex.exercise.name}`}
+                title="Load last time weights and reps"
                 onClick={() => useLastTime(exIndex)}
                 disabled={!ex.lastTime?.length}
-                style={{
-                  flex: 1,
-                  padding: '8px 0',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--surface-2)',
-                  color: ex.lastTime?.length ? 'var(--text)' : 'var(--muted)',
-                  fontSize: 13,
-                  fontWeight: 600,
-                }}
               >
-                Use Last Time
+                LT
+              </button>
+              <button
+                type="button"
+                className="workout-exercise-action-preset"
+                aria-label={
+                  ex.personalBestKg !== null
+                    ? `Use personal best (${ex.personalBestKg} kg × ${PERSONAL_BEST_DEFAULT_REPS}) for ${ex.exercise.name}`
+                    : `Use personal best for ${ex.exercise.name}`
+                }
+                title={
+                  ex.personalBestKg !== null
+                    ? `Load personal best (${ex.personalBestKg} kg × ${PERSONAL_BEST_DEFAULT_REPS})`
+                    : 'No personal best yet'
+                }
+                onClick={() => usePersonalBest(exIndex)}
+                disabled={ex.personalBestKg === null}
+              >
+                PB
               </button>
             </div>
           </section>

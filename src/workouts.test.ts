@@ -16,8 +16,10 @@ import {
   lastPerformance,
   normalizeWorkoutNote,
   personalBests,
+  personalBestWeight,
   reorderWorkoutExercises,
   repairOrderIndices,
+  replaceWorkoutExerciseSets,
   restoreBackup,
   saveDraftWorkout,
   seedIfEmpty,
@@ -28,12 +30,14 @@ import { buildCandles, sessionsFromSets } from './gainz-candles';
 import { buildVolumePeriods } from './gainz-volume';
 import { applyTemplateToActiveWorkout, saveTemplate } from './templates';
 import {
+  buildPersonalBestSet,
   continueFinishedWorkout,
   countWorkoutSets,
   deleteFinishedWorkout,
   formatActiveWorkoutSets,
   loadWorkoutForEdit,
   moveExerciseInList,
+  PERSONAL_BEST_DEFAULT_REPS,
   resolveEditedWorkoutTimes,
   saveEditedWorkout,
   stockholmDateTimeToEpoch,
@@ -960,4 +964,120 @@ describe('reordering exercises in current workout', () => {
     expect(added4.workoutExercise.id).toBeDefined();
   });
 });
+
+describe('loading personal best set (PB button)', () => {
+  it('returns null without finished history, distinguishes 0 kg bodyweight history, and picks all-time heaviest finished set over lighter last time', async () => {
+    await seedIfEmpty();
+    const [exWeighted, exBodyweight, exNeverDone] = await db.exercises.limit(3).toArray();
+
+    // No history yet
+    expect(await personalBestWeight(exWeighted.id!)).toBeNull();
+    expect(await personalBestWeight(exBodyweight.id!)).toBeNull();
+    expect(await personalBestWeight(exNeverDone.id!)).toBeNull();
+
+    // Earlier finished workout establishes all-time PB of 87.5 kg (and 0 kg bodyweight)
+    await saveDraftWorkout({
+      exercises: [
+        { exerciseId: exWeighted.id!, sets: [{ weightKg: 80, reps: 8 }, { weightKg: 87.5, reps: 5 }] },
+        { exerciseId: exBodyweight.id!, sets: [{ weightKg: 0, reps: 12 }] },
+      ],
+    });
+    const olderId = await startWorkout();
+    await finishWorkout(olderId);
+    const olderStart = Date.parse('2026-11-10T10:00:00Z');
+    await db.workouts.update(olderId, { startedAt: olderStart, endedAt: olderStart + 3_600_000 });
+
+    // More recent finished workout used a lighter weight (75 kg)
+    await saveDraftWorkout({
+      exercises: [
+        { exerciseId: exWeighted.id!, sets: [{ weightKg: 75, reps: 10 }, { weightKg: 75, reps: 9 }] },
+      ],
+    });
+    const recentId = await startWorkout();
+    await finishWorkout(recentId);
+    const recentStart = Date.parse('2026-11-15T10:00:00Z');
+    await db.workouts.update(recentId, { startedAt: recentStart, endedAt: recentStart + 3_600_000 });
+
+    // Active unfinished workout with a higher weight must NOT pollute PB
+    await saveDraftWorkout({
+      exercises: [
+        { exerciseId: exWeighted.id!, sets: [{ weightKg: 120, reps: 1 }] },
+        { exerciseId: exNeverDone.id!, sets: [{ weightKg: 50, reps: 8 }] },
+      ],
+    });
+    const activeId = await startWorkout();
+
+    expect(await personalBestWeight(exWeighted.id!, activeId)).toBe(87.5);
+    expect((await lastPerformance(exWeighted.id!, activeId)).map(s => ({ weightKg: s.weightKg, reps: s.reps }))).toEqual([
+      { weightKg: 75, reps: 10 },
+      { weightKg: 75, reps: 9 },
+    ]);
+    expect(await personalBestWeight(exBodyweight.id!, activeId)).toBe(0);
+    expect(await personalBestWeight(exNeverDone.id!, activeId)).toBeNull();
+    // Respects explicit excludeWorkoutId
+    expect(await personalBestWeight(exWeighted.id!, olderId)).toBe(75);
+  });
+
+  it('replaces existing active sets with one PB set of 8 reps while keeping editable IDs, clean order, and untouched sibling exercises', async () => {
+    await seedIfEmpty();
+    const [ex1, ex2] = await db.exercises.limit(2).toArray();
+
+    expect(PERSONAL_BEST_DEFAULT_REPS).toBe(8);
+    expect(buildPersonalBestSet(82.75)).toEqual([{ weightKg: 82.75, reps: 8 }]);
+    expect(buildPersonalBestSet(0)).toEqual([{ weightKg: 0, reps: 8 }]);
+
+    // Finished workout sets PB = 82.5 kg
+    await saveDraftWorkout({
+      exercises: [{ exerciseId: ex1.id!, sets: [{ weightKg: 75, reps: 10 }, { weightKg: 82.5, reps: 6 }] }],
+    });
+    const finishedId = await startWorkout();
+    await finishWorkout(finishedId);
+    const [finishedWe] = await db.workoutExercises.where('workoutId').equals(finishedId).toArray();
+
+    // Active workout starts with 3 template sets on ex1 and 2 sets on ex2
+    await saveDraftWorkout({
+      exercises: [
+        { exerciseId: ex1.id!, sets: [{ weightKg: 60, reps: 10 }, { weightKg: 60, reps: 10 }, { weightKg: 60, reps: 10 }] },
+        { exerciseId: ex2.id!, sets: [{ weightKg: 30, reps: 12 }, { weightKg: 32.5, reps: 10 }] },
+      ],
+    });
+    const activeId = await startWorkout();
+    const [we1, we2] = (await db.workoutExercises.where('workoutId').equals(activeId).toArray())
+      .sort((a, b) => a.order - b.order);
+    const ex1InitialSets = (await db.sets.where('workoutExerciseId').equals(we1.id!).toArray())
+      .sort((a, b) => a.order - b.order);
+    const ex2SetsBefore = await db.sets.where('workoutExerciseId').equals(we2.id!).sortBy('order');
+
+    const pb = await personalBestWeight(ex1.id!, activeId);
+    expect(pb).toBe(82.5);
+
+    const replaced = await replaceWorkoutExerciseSets(we1.id!, buildPersonalBestSet(pb!));
+    expect(replaced).toHaveLength(1);
+    expect(replaced[0]).toMatchObject({
+      id: ex1InitialSets[0].id,
+      workoutId: activeId,
+      workoutExerciseId: we1.id,
+      exerciseId: ex1.id,
+      order: 0,
+      weightKg: 82.5,
+      reps: 8,
+    });
+
+    // Persisted in DB with surplus sets removed and sibling exercise untouched
+    const storedEx1 = await db.sets.where('workoutExerciseId').equals(we1.id!).sortBy('order');
+    expect(storedEx1).toEqual(replaced);
+    expect(await db.sets.where('workoutExerciseId').equals(we2.id!).sortBy('order')).toEqual(ex2SetsBefore);
+
+    // Can immediately edit the PB set and append a second set
+    await db.sets.update(replaced[0].id!, { reps: 9 });
+    const set2 = await addSetToWorkoutExercise(we1.id!, { weightKg: 82.5, reps: 8 });
+    expect(set2.order).toBe(1);
+    expect(await repairOrderIndices()).toEqual({ workoutExercisesUpdated: 0, setsUpdated: 0 });
+
+    // Rejects empty set list and finished workout exercises
+    await expect(replaceWorkoutExerciseSets(we1.id!, [])).rejects.toThrow('At least one set');
+    await expect(replaceWorkoutExerciseSets(finishedWe.id!, buildPersonalBestSet(82.5))).rejects.toThrow('no longer in an active workout');
+  });
+});
+
 

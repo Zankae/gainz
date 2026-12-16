@@ -396,3 +396,10 @@ export function moveExerciseInList<T>(items: ReadonlyArray<T>, index: number, of
   [result[index], result[targetIndex]] = [result[targetIndex], result[index]];
   return result;
 }
+
+export const PERSONAL_BEST_DEFAULT_REPS = 8;
+
+/** Build the single-set payload loaded by the Workout screen's PB button (PB weight × 8 reps). */
+export function buildPersonalBestSet(weightKg: number): [{ weightKg: number; reps: number }] {
+  return [{ weightKg: normalizeWeight(weightKg), reps: PERSONAL_BEST_DEFAULT_REPS }];
+}

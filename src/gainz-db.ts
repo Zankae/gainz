@@ -614,8 +614,18 @@ export async function deleteSetFromWorkout(setId: number): Promise<void> {
   });
 }
 
-/** Copy the displayed performance into the active exercise, keeping its editable row IDs. */
-export async function copyLastTimeSets(workoutExerciseId: number, lastSets: SetEntry[]): Promise<SetEntry[]> {
+/** Replace an active exercise's sets atomically while preserving editable row IDs. */
+export async function replaceWorkoutExerciseSets(
+  workoutExerciseId: number,
+  nextSets: ReadonlyArray<Pick<SetEntry, 'weightKg' | 'reps'>>,
+): Promise<SetEntry[]> {
+  if (!nextSets.length) {
+    throw new Error('At least one set is required');
+  }
+  const normalized = nextSets.map(set => ({
+    weightKg: normalizeWeight(set.weightKg),
+    reps: normalizeReps(set.reps),
+  }));
   return db.transaction('rw', db.workouts, db.workoutExercises, db.sets, async () => {
     const target = await db.workoutExercises.get(workoutExerciseId);
     if (!target || (await db.workouts.get(target.workoutId))?.endedAt !== 0) {
@@ -624,7 +634,7 @@ export async function copyLastTimeSets(workoutExerciseId: number, lastSets: SetE
     const existing = (await db.sets.where('workoutExerciseId').equals(workoutExerciseId).toArray())
       .sort(compareByOrderThenId);
     const basePerformedAt = Date.now();
-    const copies = lastSets.map(({ weightKg, reps }, order) => ({
+    const copies = normalized.map(({ weightKg, reps }, order) => ({
       id: existing[order]?.id,
       workoutExerciseId,
       workoutId: target.workoutId,
@@ -635,9 +645,23 @@ export async function copyLastTimeSets(workoutExerciseId: number, lastSets: SetE
       reps,
     }));
     const ids = await db.sets.bulkPut(copies, { allKeys: true });
-    await db.sets.bulkDelete(existing.slice(copies.length).map(set => set.id!));
+    const surplusIds = existing
+      .slice(copies.length)
+      .map(set => set.id)
+      .filter((id): id is number => id !== undefined);
+    if (surplusIds.length) {
+      await db.sets.bulkDelete(surplusIds);
+    }
     return copies.map((set, index) => ({ ...set, id: ids[index] }));
   });
+}
+
+/** Copy the displayed performance into the active exercise, keeping its editable row IDs. */
+export async function copyLastTimeSets(
+  workoutExerciseId: number,
+  lastSets: ReadonlyArray<Pick<SetEntry, 'weightKg' | 'reps'>>,
+): Promise<SetEntry[]> {
+  return replaceWorkoutExerciseSets(workoutExerciseId, lastSets);
 }
 
 /**
@@ -829,10 +853,23 @@ export async function lastPerformance(
   return rows.filter(row => row.workoutId === latestId).sort(compareByOrderThenId);
 }
 
+/**
+ * Heaviest single completed set ever logged in a finished workout for this exercise,
+ * or null when the exercise has no finished history yet.
+ */
+export async function personalBestWeight(
+  exerciseId: number,
+  excludeWorkoutId?: number,
+): Promise<number | null> {
+  const rows = (await chartRowsForExercise(exerciseId))
+    .filter(row => row.workoutId !== excludeWorkoutId);
+  if (!rows.length) return null;
+  return rows.reduce((max, row) => Math.max(max, row.weightKg), 0);
+}
+
 /** A personal best is the heaviest single set ever logged for the exercise. */
 export async function bestWeightKg(exerciseId: number): Promise<number> {
-  const rows = await chartRowsForExercise(exerciseId);
-  return rows.reduce((max, row) => Math.max(max, row.weightKg), 0);
+  return (await personalBestWeight(exerciseId)) ?? 0;
 }
 
 /** Personal bests across all visible exercises, derived strictly from finished workouts. */

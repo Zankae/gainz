@@ -66,3 +66,33 @@
   color: var(--muted);
   font-size: 12px;
 }
+
+.workout-exercise-actions {
+  display: flex;
+  gap: 8px;
+  padding: 8px 14px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.workout-exercise-actions button {
+  padding: 8px 0;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.workout-exercise-action-add {
+  flex: 2;
+  background: var(--accent-dim);
+  color: var(--accent);
+}
+
+.workout-exercise-action-preset {
+  flex: 1;
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.workout-exercise-action-preset:disabled {
+  color: var(--muted);
+}
